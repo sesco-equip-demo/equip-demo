@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d2b45">
+<title>تقرير المعدات</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="appbar">
+  <div class="brand">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 17h18"/><path d="M6 17V9l6-4 6 4v8"/><circle cx="12" cy="12" r="2.2"/>
+      </svg>
+    </div>
+    <div class="titles">
+      <h1>تقرير المعدات</h1>
+      <span class="sub">إدارة التشغيل · تنظيم الساحات</span>
+    </div>
+  </div>
+  <div class="status">
+    <span id="conn" class="dot" title="حالة الاتصال"></span>
+    <span id="connText" class="conn-text">جارٍ الاتصال…</span>
+    <button id="who" class="chip" hidden></button>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs" hidden>
+  <button data-tab="new" class="tab active" data-roles="employee">تقرير جديد</button>
+  <button data-tab="list" class="tab">التقارير</button>
+  <button data-tab="rejected" class="tab" data-roles="employee">المرفوضة</button>
+  <button data-tab="equip" class="tab" data-roles="accounting,admin">المعدات</button>
+  <button data-tab="opsmonth" class="tab" data-roles="ops,admin">تقرير الشهر</button>
+  <button data-tab="close" class="tab" data-roles="accounting,admin">الإقفال الشهري</button>
+  <button data-tab="admin" class="tab" data-roles="admin">المسؤولين</button>
+  <button data-tab="health" class="tab" data-roles="admin">الحالة</button>
+  <button data-tab="vault" class="tab" data-roles="admin">الخزنة</button>
+</nav>
+
+<main id="view"></main>
+<div id="toast" class="toast" hidden></div>
+<div id="modal" class="modal" hidden></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
