@@ -394,11 +394,12 @@ function rowHours(r) {
   if (a == null || b == null) return 0;
   let mins = b - a;
   if (mins < 0) mins += 24 * 60;
-  const h = mins / 60 - num(r.stop);
+  const h = mins / 60 - num(r.stop) - num(r.wait) - num(r.discH);
   return Math.max(0, Math.round(h * 100) / 100);
 }
 function rowCalc(r) {
-  const work = r.work !== '' && r.work != null ? num(r.work) : rowHours(r);
+  const timed = parseTime(r.start) != null && parseTime(r.end) != null;
+  const work = timed ? rowHours(r) : (r.work !== '' && r.work != null ? num(r.work) : 0);
   const wait = num(r.wait);
   const rate = rateOfRow(r);
   const money = work * num(rate.work) + wait * (num(rate.wait) || num(rate.work) / 2) - num(r.discCash);
@@ -636,7 +637,7 @@ function equipmentCard(r, ci, ri) {
         <div class="field"><label>خصم نقدي (جنيه)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discCash" value="${esc(r.discCash)}" placeholder="0"></div>
         <div class="field"><label>ملاحظة المعدة</label><input data-k="c.${ci}.r.${ri}.note" value="${esc(r.note)}" placeholder="اختياري"></div>
       </div>
-      <div class="tot"><span class="pill">ساعات العمل (تلقائي): <b>${fmt(h.work)}</b></span>${(r.start||r.end)&&(parseTime(r.start)==null||parseTime(r.end)==null)?'<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>':''}<span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
+      <div class="tot"><span class="pill">صافي ساعات العمل: <b>${fmt(h.work)}</b></span>${(r.start||r.end)&&(parseTime(r.start)==null||parseTime(r.end)==null)?'<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>':''}<span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
     </div>`;
 }
 
@@ -651,7 +652,7 @@ function onFormInput(e) {
     const r = S.draft.contractors[+mm[1]].rows[+mm[2]], c = rowCalc(r), box = t.closest('.eq');
     const bad = (r.start || r.end) && (parseTime(r.start) == null || parseTime(r.end) == null);
     const tot = box.querySelector('.tot');
-    if (tot) tot.innerHTML = `<span class="pill">ساعات العمل (تلقائي): <b>${fmt(c.work)}</b></span><span class="pill">الانتظار: <b>${fmt(c.wait)}</b></span>` + (bad ? '<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>' : '');
+    if (tot) tot.innerHTML = `<span class="pill">صافي ساعات العمل: <b>${fmt(c.work)}</b></span><span class="pill">الانتظار: <b>${fmt(c.wait)}</b></span>` + (bad ? '<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>' : '');
   }
   if (/\.eqId$/.test(k)) {
     const e = eqOf(t.value), base = path.replace(/eqId$/, '');
