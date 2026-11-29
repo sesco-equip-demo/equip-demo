@@ -1,0 +1,1706 @@
+import { firebaseConfig, IS_CONFIGURED } from './firebase-config.js';
+
+/* ================= helpers ================= */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const view = $('#view');
+const toastEl = $('#toast');
+const modalEl = $('#modal');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (v) => { const n = parseFloat(String(v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; };
+const fmt = (n) => (Math.round(n * 10) / 10).toLocaleString('en-US');
+const todayISO = () => { const d = new Date(); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
+const fmtDate = (iso) => { if (!iso) return ''; const [y,m,d] = iso.split('-'); return `${d}/${m}/${y}`; };
+
+function toast(msg, ms = 3200) {
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { toastEl.hidden = true; }, ms);
+}
+function modal(html) {
+  modalEl.innerHTML = `<div class="box">${html}</div>`;
+  modalEl.hidden = false;
+  modalEl.onclick = (e) => { if (e.target === modalEl) closeModal(); };
+}
+function closeModal() { modalEl.hidden = true; modalEl.innerHTML = ''; }
+window.__closeModal = closeModal;
+
+/* ================= error log (for the admin health page) ================= */
+const ERR_KEY = 'eq_errors';
+function logErr(kind, msg) {
+  try { if (api.mode === 'server' && S.srv) api.call('POST', '/api/error', { kind, msg: String(msg || '') }).catch(() => {}); } catch (e) { /* ignore */ }
+  try {
+    const all = JSON.parse(localStorage.getItem(ERR_KEY) || '[]');
+    all.push({ t: new Date().toISOString(), kind, msg: String(msg || '').slice(0, 240) });
+    localStorage.setItem(ERR_KEY, JSON.stringify(all.slice(-50)));
+  } catch (e) { /* ignore */ }
+}
+function readErrs() { try { return JSON.parse(localStorage.getItem(ERR_KEY) || '[]'); } catch (e) { return []; } }
+function clearErrs() { localStorage.removeItem(ERR_KEY); }
+window.addEventListener('error', (e) => logErr('خطأ', (e.message || '') + (e.filename ? ' · ' + e.filename.split('/').pop() + ':' + (e.lineno || '') : '')));
+window.addEventListener('unhandledrejection', (e) => logErr('وعد مرفوض', (e.reason && (e.reason.message || e.reason)) || ''));
+
+/* ================= state ================= */
+const ROLE_ICONS = {
+  admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6l7-3Z"/><path d="M9.5 12.2l1.8 1.8 3.4-3.6"/></svg>',
+  employee: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/><path d="M4.5 20c.8-3.6 3.8-5.6 7.5-5.6s6.7 2 7.5 5.6"/></svg>',
+  ops: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 10h6M9 14h6M9 18h3"/></svg>',
+  accounting: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h3M8 16h3M15 12v4"/></svg>',
+  contractor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h2l2-5h7l2 5h2"/><circle cx="7" cy="18.5" r="1.6"/><circle cx="16" cy="18.5" r="1.6"/><path d="M13 12V7h4l3 5"/></svg>'
+};
+
+const ROLES = {
+  admin:      { label: 'مسؤول النظام', desc: 'يدير النظام كله ويراقب كل التقارير' },
+  employee:   { label: 'موظف',        desc: 'يكتب تقرير معداته ويراجعه' },
+  ops:        { label: 'إدارة تشغيل', desc: 'تراجع التقارير وتعتمدها' },
+  accounting: { label: 'حسابات',      desc: 'تضيف الأسعار وتحسب المستحق' },
+  contractor: { label: 'مقاول',       desc: 'يشوف تقارير مقاوله ويطبعها' }
+};
+
+const S = {
+  role: localStorage.getItem('eq_role') || '',
+  me: JSON.parse(localStorage.getItem('eq_me') || '{}'),
+  tab: 'new',
+  reports: [],
+  prices: {},
+  mode: 'local',
+  online: false,
+  draft: null,
+  filterMine: false,
+  srv: null
+};
+
+const DEFAULT_PRICES = {}; // مفيش أسعار مبدئية: الحسابات بتضيف المعدات وأسعارها بنفسها
+
+/* ================= backend: Firestore or local demo ================= */
+const api = {
+  mode: 'local',
+  uid: 'local',
+  _subs: [],
+  async init() {
+    if (location.protocol.startsWith('http') && await this._tryServer()) return;
+    if (!IS_CONFIGURED) { this.mode = 'local'; this._initLocal(); return; }
+    try {
+      const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js');
+      const { getAuth, signInAnonymously, onAuthStateChanged } = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js');
+      const fs = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js');
+      const app = initializeApp(firebaseConfig);
+      const auth = getAuth(app);
+      const db = fs.initializeFirestore(app, {
+        localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() })
+      });
+      await signInAnonymously(auth).catch((e) => { console.warn('anon auth', e); });
+      await new Promise((res) => {
+        const stop = onAuthStateChanged(auth, (u) => { if (u) { api.uid = u.uid; stop(); res(); } });
+        setTimeout(res, 4000);
+      });
+      this.mode = 'firestore';
+      this.fs = fs; this.db = db;
+      fs.onSnapshot(
+        fs.query(fs.collection(db, 'reports'), fs.orderBy('seq', 'desc'), fs.limit(300)),
+        (snap) => {
+          const prev = S.reports.length;
+          S.reports = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+          api.online = true; paintConn();
+          if (prev && S.reports.length > prev) {
+            const newest = S.reports.find(r => !S._seen?.has(r.id));
+            if (newest && S._seen?.size) toast(`تقرير جديد وصل: #${newest.seq} · ${newest.contractor || ''}`);
+          }
+          S._seen = new Set(S.reports.map(r => r.id));
+          renderIfList();
+        },
+        (err) => { console.warn('reports snapshot', err); api.online = false; paintConn(); }
+      );
+      fs.onSnapshot(fs.collection(db, 'prices'), (snap) => {
+        const p = {};
+        snap.docs.forEach(d => { p[d.id] = d.data(); });
+        if (!Object.keys(p).length) { Object.entries(DEFAULT_PRICES).forEach(([k, v]) => this.setPrice(k, v)); }
+        S.prices = p; renderIfPrices();
+      });
+    } catch (e) {
+      console.warn('firebase init failed, falling back to local', e);
+      this.mode = 'local'; this._initLocal();
+    }
+  },
+  async _tryServer() {
+    try {
+      const r = await fetch('/api/health', { cache: 'no-store' });
+      if (!r.ok || !(await r.json()).ok) return false;
+    } catch (e) { return false; }
+    this.mode = 'server';
+    const call = async (method, url, body) => {
+      const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+      let j = {}; try { j = await r.json(); } catch (e) { /* empty */ }
+      if (r.status === 401 && S.srv) { S.srv = null; S.role = ''; render(); }
+      if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; e.data = j; throw e; }
+      return j;
+    };
+    this.call = call;
+    this.nextSeq = async () => (await call('POST', '/api/seq')).seq;
+    this.addReport = async (rep) => (await call('POST', '/api/reports', rep)).id;
+    this.updateReport = async (id, patch) => { await call('PATCH', '/api/reports/' + id, patch); await this.refresh(); };
+    this.eqSave = async (it) => { if (it.id) await call('PUT', '/api/equipment/' + it.id, it); else await call('POST', '/api/equipment', it); await this.refresh(); };
+    this.ctAdd = async (n) => { await call('POST', '/api/contractors', { name: n }); await this.refresh(); };
+    this.ctRename = async (n, to) => { await call('POST', '/api/contractors/rename', { name: n, to }); await this.refresh(); };
+    this.ctDel = async (n) => { await call('POST', '/api/contractors/delete', { name: n }); await this.refresh(); };
+    this.eqDel = async (id) => { await call('DELETE', '/api/equipment/' + id); await this.refresh(); };
+    this.setPrice = async (t, o) => { await call('PUT', '/api/prices/' + encodeURIComponent(t), o); await this.refresh(); };
+    this.delPrice = async (t) => { await call('DELETE', '/api/prices/' + encodeURIComponent(t)); await this.refresh(); };
+    this.listAdmins = async () => (await call('GET', '/api/users')).filter(u => u.role === 'admin').map(u => ({ username: u.username, name: u.name, hash: u.claimed ? 'x' : '' }));
+    this.saveAdmin = async () => { throw new Error('الحسابات بتتدار من السيرفر'); };
+    this.closeMonth = async (m) => { await call('POST', '/api/close-month', { month: m }); await this.refresh(); };
+    this.reopenMonth = async (m) => { await call('POST', '/api/reopen-month', { month: m }); await this.refresh(); };
+    this.purgeMonth = async (m, word) => { const r = await call('POST', '/api/purge-month', { month: m, confirm: word }); await this.refresh(); return r.deleted; };
+    this.restore = async (data) => (await call('POST', '/api/restore', data)).added;
+    this.ping = async () => {
+      const t0 = performance.now();
+      try { await call('GET', '/api/ping'); return { ok: true, ms: Math.round(performance.now() - t0) }; }
+      catch (e) { return { ok: false, ms: Math.round(performance.now() - t0), error: e.message }; }
+    };
+    this.refresh = async () => {
+      if (!S.srv) return;
+      try {
+        const list = await call('GET', '/api/reports');
+        const prev = S.reports.length;
+        S.reports = list;
+        S.prices = await call('GET', '/api/prices');
+        try { S.equipment = await call('GET', '/api/equipment'); S.contractors = await call('GET', '/api/contractors'); } catch (e) { /* ignore */ }
+        api.online = true; paintConn();
+        if (prev && list.length > prev && S._seen?.size) {
+          const n = list.find(r => !S._seen.has(r.id)); if (n) toast(`تقرير جديد وصل: #${n.seq}`);
+        }
+        S._seen = new Set(list.map(r => r.id));
+        renderIfList(); renderIfPrices();
+      } catch (e) { api.online = false; paintConn(); }
+    };
+    this.startLive = () => {
+      if (this._es) return;
+      try { this._es = new EventSource('/api/events'); this._es.onmessage = () => this.refresh(); this._es.onerror = () => { api.online = false; paintConn(); }; } catch (e) { /* ignore */ }
+      this._poll = setInterval(() => this.refresh(), 20000);
+    };
+    // استرجاع الجلسة لو لسه شغالة
+    try {
+      const me = await call('GET', '/api/me');
+      S.srv = me; applySrvSession(me); this.startLive(); await this.refresh();
+    } catch (e) { S.srv = null; S.role = ''; }
+    return true;
+  },
+  async closeMonth(m) { const c = closedList(); if (!c.includes(m)) c.push(m); localStorage.setItem('eq_closed', JSON.stringify(c)); this._emitLocal(); },
+  async reopenMonth(m) { localStorage.setItem('eq_closed', JSON.stringify(closedList().filter(x => x !== m))); this._emitLocal(); },
+  async purgeMonth(m, word) {
+    if (word !== 'حذف') throw new Error('اكتب كلمة التأكيد: حذف');
+    if (!closedList().includes(m)) throw new Error('الشهر لازم يتقفل الأول');
+    const all = JSON.parse(localStorage.getItem('eq_reports') || '[]'); const keep = all.filter(r => monthOf(r) !== m);
+    localStorage.setItem('eq_reports', JSON.stringify(keep)); this._emitLocal(); return all.length - keep.length;
+  },
+  _initLocal() {
+    const seed = () => {
+      if (!localStorage.getItem('eq_prices')) localStorage.setItem('eq_prices', JSON.stringify(DEFAULT_PRICES));
+      if (!localStorage.getItem('eq_counter')) localStorage.setItem('eq_counter', '0');
+    };
+    seed();
+    this._emitLocal();
+    window.addEventListener('storage', () => this._emitLocal());
+  },
+  _emitLocal() {
+    S.reports = JSON.parse(localStorage.getItem('eq_reports') || '[]').sort((a, b) => b.seq - a.seq);
+    S.prices = JSON.parse(localStorage.getItem('eq_prices') || '{}');
+    S.equipment = JSON.parse(localStorage.getItem('eq_equipment') || '[]');
+    S.contractors = JSON.parse(localStorage.getItem('eq_contractors') || '[]');
+    api.online = false; paintConn();
+    renderIfList(); renderIfPrices();
+  },
+  async nextSeq() {
+    if (this.mode === 'firestore') {
+      const { runTransaction, doc } = this.fs;
+      return await runTransaction(this.db, async (tx) => {
+        const ref = doc(this.db, 'meta', 'counters');
+        const snap = await tx.get(ref);
+        const cur = snap.exists() ? (snap.data().reports || 0) : 0;
+        tx.set(ref, { reports: cur + 1 }, { merge: true });
+        return cur + 1;
+      });
+    }
+    const cur = parseInt(localStorage.getItem('eq_counter') || '0', 10) + 1;
+    localStorage.setItem('eq_counter', String(cur));
+    return cur;
+  },
+  async addReport(rep) {
+    if (this.mode === 'firestore') {
+      const { addDoc, collection, serverTimestamp } = this.fs;
+      const ref = await addDoc(collection(this.db, 'reports'), { ...rep, createdAt: serverTimestamp() });
+      return ref.id;
+    }
+    const all = JSON.parse(localStorage.getItem('eq_reports') || '[]');
+    rep = { ...rep, id: 'r' + Date.now(), createdAt: new Date().toISOString() };
+    all.push(rep);
+    localStorage.setItem('eq_reports', JSON.stringify(all));
+    this._emitLocal();
+    return rep.id;
+  },
+  async updateReport(id, patch) {
+    if (this.mode === 'firestore') {
+      const { doc, updateDoc } = this.fs;
+      await updateDoc(doc(this.db, 'reports', id), patch);
+      return;
+    }
+    const all = JSON.parse(localStorage.getItem('eq_reports') || '[]').map(r => r.id === id ? { ...r, ...patch } : r);
+    localStorage.setItem('eq_reports', JSON.stringify(all));
+    this._emitLocal();
+  },
+  async eqSave(it) {
+    if (this.mode === 'firestore') throw new Error('سجل المعدات متاح في وضع السيرفر أو المحلي');
+    const all = JSON.parse(localStorage.getItem('eq_equipment') || '[]');
+    const clean = { contractor: String(it.contractor || '').trim(), name: String(it.name || '').trim(), type: String(it.type || '').trim(), code: String(it.code || '').trim(), work: num(it.work), wait: num(it.wait) };
+    if (!clean.contractor || !clean.name) throw new Error('اكتب اسم المقاول واسم المعدة');
+    if (all.some(e => e.contractor === clean.contractor && e.name === clean.name && e.id !== it.id)) throw new Error('المعدة دي موجودة عند نفس المقاول');
+    if (it.id) { const k = all.findIndex(e => e.id === it.id); if (k >= 0) all[k] = { ...all[k], ...clean }; }
+    else all.push({ id: 'e' + Math.random().toString(36).slice(2, 10), ...clean });
+    localStorage.setItem('eq_equipment', JSON.stringify(all)); this._emitLocal();
+  },
+  async ctAdd(n) {
+    n = String(n || '').trim(); if (!n) throw new Error('اكتب اسم المقاول');
+    const c = JSON.parse(localStorage.getItem('eq_contractors') || '[]'); if (c.includes(n)) throw new Error('المقاول ده موجود');
+    c.push(n); localStorage.setItem('eq_contractors', JSON.stringify(c)); this._emitLocal();
+  },
+  async ctRename(n, to) {
+    to = String(to || '').trim(); if (!to) throw new Error('اكتب الاسم الجديد');
+    const c = JSON.parse(localStorage.getItem('eq_contractors') || '[]').filter(x => x !== n); if (!c.includes(to)) c.push(to);
+    localStorage.setItem('eq_contractors', JSON.stringify(c));
+    localStorage.setItem('eq_equipment', JSON.stringify(JSON.parse(localStorage.getItem('eq_equipment') || '[]').map(e => e.contractor === n ? { ...e, contractor: to } : e))); this._emitLocal();
+  },
+  async ctDel(n) {
+    localStorage.setItem('eq_contractors', JSON.stringify(JSON.parse(localStorage.getItem('eq_contractors') || '[]').filter(x => x !== n)));
+    localStorage.setItem('eq_equipment', JSON.stringify(JSON.parse(localStorage.getItem('eq_equipment') || '[]').filter(e => e.contractor !== n))); this._emitLocal();
+  },
+  async eqDel(id) { localStorage.setItem('eq_equipment', JSON.stringify(JSON.parse(localStorage.getItem('eq_equipment') || '[]').filter(e => e.id !== id))); this._emitLocal(); },
+  async setPrice(type, obj) {
+    if (this.mode === 'firestore') {
+      const { doc, setDoc } = this.fs;
+      await setDoc(doc(this.db, 'prices', type), obj, { merge: true });
+      return;
+    }
+    const p = JSON.parse(localStorage.getItem('eq_prices') || '{}');
+    p[type] = obj;
+    localStorage.setItem('eq_prices', JSON.stringify(p));
+    this._emitLocal();
+  },
+  async delPrice(type) {
+    if (this.mode === 'firestore') {
+      const { doc, deleteDoc } = this.fs;
+      await deleteDoc(doc(this.db, 'prices', type));
+      return;
+    }
+    const p = JSON.parse(localStorage.getItem('eq_prices') || '{}');
+    delete p[type];
+    localStorage.setItem('eq_prices', JSON.stringify(p));
+    this._emitLocal();
+  },
+  /* اختبار كتابة+قراءة حقيقي، وبيرجع الزمن بالمللي ثانية */
+  async ping() {
+    const t0 = performance.now();
+    try {
+      if (this.mode === 'firestore') {
+        const { doc, setDoc, getDoc, serverTimestamp } = this.fs;
+        const ref = doc(this.db, 'meta', 'health');
+        await setDoc(ref, { pingAt: serverTimestamp(), by: this.uid }, { merge: true });
+        const snap = await getDoc(ref);
+        if (!snap.exists()) throw new Error('مفيش رد من قاعدة البيانات');
+      } else {
+        localStorage.setItem('eq_ping', String(Date.now()));
+        if (!localStorage.getItem('eq_ping')) throw new Error('التخزين المحلي مش راد');
+      }
+      return { ok: true, ms: Math.round(performance.now() - t0) };
+    } catch (e) {
+      logErr('اتصال', e && (e.message || e.code) || e);
+      return { ok: false, ms: Math.round(performance.now() - t0), error: (e && (e.message || e.code)) || String(e) };
+    }
+  }
+};
+
+api.listAdmins = async function () {
+  if (this.mode === 'firestore') {
+    const { getDocs, collection } = this.fs;
+    const snap = await getDocs(collection(this.db, 'admins'));
+    return snap.docs.map(d => ({ username: d.id, ...d.data() }));
+  }
+  return JSON.parse(localStorage.getItem('eq_admins') || '[]');
+};
+api.saveAdmin = async function (username, obj) {
+  if (this.mode === 'firestore') {
+    const { doc, setDoc } = this.fs;
+    await setDoc(doc(this.db, 'admins', username), obj, { merge: true });
+    return;
+  }
+  const all = JSON.parse(localStorage.getItem('eq_admins') || '[]').filter(a => a.username !== username);
+  all.push({ username, ...obj });
+  localStorage.setItem('eq_admins', JSON.stringify(all));
+};
+
+async function sha256(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function makeSalt() {
+  const a = new Uint8Array(8);
+  crypto.getRandomValues(a);
+  return Array.from(a).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function seesMoney() { return S.role === 'accounting' || (S.role === 'admin' && !!adminSession()); }
+function adminSession() { if (api.mode === 'server') return (S.srv && S.srv.role === 'admin') ? S.srv : null; try { return JSON.parse(localStorage.getItem('eq_admin') || 'null'); } catch { return null; } }
+function setAdminSession(v) { v ? localStorage.setItem('eq_admin', JSON.stringify(v)) : localStorage.removeItem('eq_admin'); }
+
+function paintConn() {
+  const dot = $('#conn'), txt = $('#connText');
+  if (!dot) return;
+  if (api.mode === 'local') { dot.className = 'dot'; txt.textContent = 'نسخة معاينة (بدون قاعدة بيانات)'; }
+  else if (api.online) { dot.className = 'dot on'; txt.textContent = 'متصل · قاعدة بيانات مشتركة'; }
+  else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
+}
+function renderIfList() { updateBadges(); if (S.role && (S.tab === 'list' || S.tab === 'rejected')) render(); }
+function renderIfPrices() { if (S.role && (S.tab === 'prices' || S.tab === 'equip')) render(); }
+
+/* ================= pricing math ================= */
+const eqName = (x) => (x.type || '') + (x.model ? ' – ' + x.model : '');
+const eqOf = (id) => (S.equipment || []).find(e => e.id === id);
+function rateOfRow(r) {
+  const e = r.eqId && eqOf(r.eqId);
+  if (e && e.work != null) return { work: e.work, wait: e.wait };
+  if (r.rate) return r.rate;
+  return { work: 0, wait: 0 };
+}
+const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
+const contractorsAll = () => Array.from(new Set([...(S.contractors || []), ...(S.equipment || []).map(e => e.contractor)])).sort((x, y) => x.localeCompare(y, 'ar'));
+function rowHours(r) {
+  let h = 0;
+  if (r.start && r.end) {
+    const [sh, sm] = r.start.split(':').map(Number), [eh, em] = r.end.split(':').map(Number);
+    let mins = (eh * 60 + em) - (sh * 60 + sm);
+    if (mins < 0) mins += 24 * 60;
+    h = mins / 60;
+    h -= num(r.stop);
+  } else h = num(r.work);
+  return Math.max(0, Math.round(h * 100) / 100);
+}
+function rowCalc(r) {
+  const work = r.work !== '' && r.work != null ? num(r.work) : rowHours(r);
+  const wait = num(r.wait);
+  const rate = rateOfRow(r);
+  const money = work * num(rate.work) + wait * (num(rate.wait) || num(rate.work) / 2) - num(r.discCash);
+  return { work, wait, discH: num(r.discH), discCash: num(r.discCash), rate, money };
+}
+function totalsOf(rep) {
+  const rows = (rep.contractors || []).flatMap(c => c.rows || []);
+  return rows.reduce((a, r) => {
+    const c = rowCalc(r);
+    a.work += c.work; a.wait += c.wait; a.discH += c.discH; a.discCash += c.discCash; a.money += c.money;
+    return a;
+  }, { work: 0, wait: 0, discH: 0, discCash: 0, money: 0 });
+}
+
+/* ================= draft helpers ================= */
+function newRow() { return { type: '', code: '', start: '', end: '', stop: '', work: '', wait: '', discH: '', discCash: '', note: '' }; }
+function newDraft() {
+  return {
+    date: todayISO(), shift: 'day', place: '', client: '', cargo: '',
+    contractors: [{ name: '', rows: [newRow()] }],
+    notes: '', supervisor: '',
+    employeeName: S.me.name || '', employeePhone: S.me.phone || '', signature: ''
+  };
+}
+function setPath(obj, path, val) {
+  const parts = path.split('.');
+  let o = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i];
+    if (o[k] == null) o[k] = /^\d+$/.test(parts[i + 1]) ? [] : {};
+    o = o[k];
+  }
+  o[parts[parts.length - 1]] = val;
+}
+const shiftLabel = (s) => s === 'night' ? '٨م – ٨ص' : '٨ص – ٨م';
+
+/* ================= entry ================= */
+function renderEntry() {
+  const role = S.role;
+  if (!role) {
+    view.innerHTML = `
+      <div class="card">
+        <h2><span class="n">١</span> مين اللي داخل؟</h2>
+        <div class="roles">
+          ${Object.entries(ROLES).map(([k, v]) => `
+            <button class="role" data-role="${k}">
+              <span class="ic">${ROLE_ICONS[k]}</span>
+              <span class="tx"><b>${v.label}</b><span>${v.desc}</span></span>
+            </button>`).join('')}
+        </div>
+        <p class="hint" style="margin-top:12px">نفس السيستم، والشاشات بتتغير حسب دورك.</p>
+      </div>`;
+    return;
+  }
+  if (role === 'admin') { renderAdminLogin(); return; }
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">١</span> بياناتك</h2>
+      <div class="grid">
+        <div class="field"><label>الاسم</label><input id="meName" value="${esc(S.me.name || '')}" placeholder="اسمك"></div>
+        <div class="field"><label>رقم التليفون</label><input id="mePhone" inputmode="tel" value="${esc(S.me.phone || '')}" placeholder="01xxxxxxxxx"></div>
+      </div>
+      ${role === 'contractor' ? `<div class="field" style="margin-top:10px"><label>اسم المقاول</label><input id="meContractor" value="${esc(S.me.contractor || '')}" placeholder="اسم المقاول"></div>` : ''}
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button class="btn gold" id="startBtn">ابدأ</button>
+        <button class="btn ghost" id="backBtn">تغيير الدور</button>
+      </div>
+      <p class="hint" style="margin-top:10px">الدور المختار: ${ROLES[role].label}</p>
+    </div>`;
+  $('#startBtn').onclick = () => {
+    const name = $('#meName').value.trim();
+    if (!name) { toast('اكتب الاسم الأول'); return; }
+    S.me = { name, phone: $('#mePhone').value.trim(), contractor: role === 'contractor' ? ($('#meContractor').value.trim()) : '' };
+    if (role === 'contractor' && !S.me.contractor) { toast('اكتب اسم المقاول'); return; }
+    if (S.srv) S.me.srvUser = S.srv.username;
+    localStorage.setItem('eq_me', JSON.stringify(S.me));
+    S.tab = (role === 'employee') ? 'new' : 'list'; S.draft = newDraft();
+    renderChrome(); render();
+  };
+  $('#backBtn').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; localStorage.removeItem('eq_role'); render(); };
+}
+
+/* ================= chrome (tabs) ================= */
+function renderChrome() {
+  const tabs = $('#tabs');
+  if (!S.role || !S.me.name) { tabs.hidden = true; $('#who').hidden = true; return; }
+  tabs.hidden = false;
+  $$('.tab').forEach(t => {
+    const roles = t.dataset.roles;
+    t.hidden = roles ? !roles.split(',').includes(S.role) : false;
+    t.classList.toggle('active', t.dataset.tab === S.tab);
+  });
+  const who = $('#who');
+  who.hidden = false;
+  who.textContent = S.me.name || ROLES[S.role].label;
+  who.onclick = () => {
+    modal(`<h3>${esc(S.me.name || '')}</h3><p>${ROLES[S.role].label}</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إغلاق</button>
+      <button class="btn small danger" id="switchRole">تغيير الدور</button></div>`);
+    $('#switchRole').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; S.me = {}; localStorage.removeItem('eq_role'); localStorage.removeItem('eq_me'); closeModal(); renderChrome(); render(); };
+  };
+}
+
+/* ================= form ================= */
+function renderForm() {
+  if (S.role !== 'employee') {
+    view.innerHTML = `<div class="card"><h2>التقارير بتتكتب من الموظف</h2>
+      <p class="hint">إنت داخل كـ${ROLES[S.role].label}. روح لتاب «التقارير» تشوف اللي وصل.</p></div>`;
+    return;
+  }
+  if (!S.draft) S.draft = newDraft();
+  const d = S.draft;
+  view.innerHTML = `
+    ${d.editingId ? `<div class="card" style="border-inline-start:5px solid #d92d20"><b>تعديل التقرير المرفوض رقم ${d.editingSeq}</b><div class="hint" style="margin-top:4px;color:#b42318">مرفوض بسبب: ${esc(d.rejectReason || '—')}</div>
+      <button class="btn ghost small" id="cancelEdit" style="margin-top:8px">إلغاء التعديل</button></div>` : ''}
+    <div class="card">
+      <h2><span class="n">١</span> بيانات التقرير</h2>
+      <div class="grid">
+        <div class="field"><label>التاريخ</label><input type="date" data-k="date" value="${esc(d.date)}"></div>
+        <div class="field"><label>الوردية</label>
+          <div class="seg">
+            <button data-shift="day" class="${d.shift === 'day' ? 'on' : ''}">٨ص – ٨م</button>
+            <button data-shift="night" class="${d.shift === 'night' ? 'on' : ''}">٨م – ٨ص</button>
+          </div>
+        </div>
+        <div class="field"><label>المكان / اسم الباخرة</label><input data-k="place" value="${esc(d.place)}" placeholder="مثال: رصيف ٤ – الباخرة ..."></div>
+        <div class="field"><label>العميل</label><input data-k="client" value="${esc(d.client)}" placeholder="اسم العميل"></div>
+        <div class="field"><label>نوع البضاعة</label><input data-k="cargo" value="${esc(d.cargo)}" placeholder="خردة / حبوب / يوريا..."></div>
+        <div class="field"><label>مشرف الوردية</label><input data-k="supervisor" value="${esc(d.supervisor)}" placeholder="اسم المشرف"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">٢</span> المقاولين والمعدات</h2>
+      <p class="hint" style="margin:-4px 0 10px">المقاول وعدد معداته في قسم لوحده، وتحته جدول المعدات.</p>
+      ${d.contractors.map((c, ci) => contractorCard(c, ci)).join('')}
+      <button class="btn ghost small" id="addContractor" style="width:100%">+ إضافة مقاول تاني</button>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">٣</span> ملاحظات وبيانات الموظف</h2>
+      <div class="field"><label>ملاحظات عامة</label>
+        <textarea data-k="notes" placeholder="مثال: اللودر انتظر طول الوردية، سبب الخصم...">${esc(d.notes)}</textarea>
+      </div>
+      <div class="grid" style="margin-top:10px">
+        <div class="field"><label>اسم الموظف</label><input data-k="employeeName" value="${esc(d.employeeName)}"></div>
+        <div class="field"><label>رقم التليفون</label><input data-k="employeePhone" inputmode="tel" value="${esc(d.employeePhone)}"></div>
+      </div>
+      <div class="field" style="margin-top:10px">
+        <label>التوقيع (بصباعك، باللون الأحمر)</label>
+        <div class="sigwrap">
+          <canvas id="sig"></canvas>
+          <button class="btn ghost small clear" id="clearSig">مسح</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="bar">
+      <div class="sum">
+        <div class="l">إجمالي ساعات العمل · الانتظار</div>
+        <div class="v" id="sumTxt">0 · 0</div>
+      </div>
+      <button class="btn gold" id="submitBtn">${d.editingId ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير'}</button>
+    </div>`;
+
+  const recalc = () => {
+    const rows = d.contractors.flatMap(c => c.rows);
+    let w = 0, h = 0;
+    rows.forEach(r => { const c = rowCalc(r); w += c.work; h += c.wait; });
+    $('#sumTxt').textContent = `${fmt(w)} · ${fmt(h)}`;
+  };
+  recalc();
+  $$('[data-shift]').forEach(b => b.onclick = () => { d.shift = b.dataset.shift; renderForm(); });
+  $('#addContractor').onclick = () => { d.contractors.push({ name: '', rows: [newRow()] }); renderForm(); };
+  $$('[data-addrow]').forEach(b => b.onclick = () => {
+    const ci = +b.dataset.addrow;
+    const rows = d.contractors[ci].rows;
+    const last = rows[rows.length - 1];
+    const r = newRow();
+    if (last) { r.type = last.type; r.start = last.start; r.end = last.end; }
+    rows.push(r); renderForm();
+  });
+  $$('[data-delrow]').forEach(b => b.onclick = () => {
+    const [ci, ri] = b.dataset.delrow.split(':').map(Number);
+    const rows = d.contractors[ci].rows;
+    if (rows.length === 1) { toast('التقرير لازم يكون فيه معدة واحدة على الأقل'); return; }
+    rows.splice(ri, 1); renderForm();
+  });
+  $$('[data-delc]').forEach(b => b.onclick = () => {
+    if (d.contractors.length === 1) { toast('لازم مقاول واحد على الأقل'); return; }
+    d.contractors.splice(+b.dataset.delc, 1); renderForm();
+  });
+  initSig();
+  $('#submitBtn').onclick = submitReport;
+  if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { S.draft = newDraft(); S.tab = 'rejected'; render(); };
+}
+
+function contractorCard(c, ci) {
+  return `
+    <div class="eq">
+      <div class="head">
+        <span class="idx">مقاول ${ci + 1}</span>
+        ${ci > 0 ? `<button class="del" data-delc="${ci}">حذف المقاول</button>` : ''}
+      </div>
+      <div class="field"><label>اسم المقاول</label><input data-k="c.${ci}.name" list="dlContr" value="${esc(c.name)}" placeholder="اسم المقاول"><datalist id="dlContr">${contractorsAll().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+      <div style="height:8px"></div>
+      ${c.rows.map((r, ri) => equipmentCard(r, ci, ri)).join('')}
+      <button class="btn ghost small" data-addrow="${ci}" style="width:100%">+ إضافة معدة</button>
+    </div>`;
+}
+
+function equipmentCard(r, ci, ri) {
+  const regs = (S.equipment || []).filter(e => e.contractor === (S.draft.contractors[ci].name || '').trim());
+  const h = rowCalc(r);
+  return `
+    <div class="eq" style="background:#fff">
+      <div class="head"><span class="idx">معدة ${ri + 1}</span><button class="del" data-delrow="${ci}:${ri}">حذف</button></div>
+      <div class="grid">
+        ${regs.length ? `<div class="field" style="grid-column:1/-1"><label>المعدة (من معدات المقاول)</label>
+          <select data-k="c.${ci}.r.${ri}.eqId"><option value="">— معدة غير مسجلة (اكتب يدوي) —</option>${regs.map(e => `<option value="${esc(e.id)}" ${r.eqId === e.id ? 'selected' : ''}>${esc(e.name)}${e.type ? ' · ' + esc(e.type) : ''}${e.code ? ' · ' + esc(e.code) : ''}</option>`).join('')}</select></div>` : ''}
+        ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">النوع: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>نوع المعدة</label><input data-k="c.${ci}.r.${ri}.type" value="${esc(r.type)}" placeholder="مثال: حفار"></div>
+        <div class="field"><label>اسم / موديل المعدة</label><input data-k="c.${ci}.r.${ri}.model" value="${esc(r.model || '')}" placeholder="اختياري"></div>`}
+        <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" value="${esc(r.code)}" placeholder="مثال: 10"></div>
+        <div class="field"><label>بداية التشغيل</label><input type="time" data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}"></div>
+        <div class="field"><label>نهاية التشغيل</label><input type="time" data-k="c.${ci}.r.${ri}.end" value="${esc(r.end)}"></div>
+        <div class="field"><label>التوقف (ساعة)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.stop" value="${esc(r.stop)}" placeholder="0"></div>
+        <div class="field"><label>ساعات العمل</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.work" value="${esc(r.work)}" placeholder="تتحسب لوحدها"></div>
+        <div class="field"><label>ساعات الانتظار</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.wait" value="${esc(r.wait)}" placeholder="0"></div>
+        <div class="field"><label>خصم ساعات</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discH" value="${esc(r.discH)}" placeholder="0"></div>
+        <div class="field"><label>خصم نقدي (جنيه)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discCash" value="${esc(r.discCash)}" placeholder="0"></div>
+        <div class="field"><label>ملاحظة المعدة</label><input data-k="c.${ci}.r.${ri}.note" value="${esc(r.note)}" placeholder="اختياري"></div>
+      </div>
+      <div class="tot"><span class="pill">ساعات العمل: <b>${fmt(h.work)}</b></span><span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
+    </div>`;
+}
+
+function onFormInput(e) {
+  const t = e.target;
+  const k = t.dataset.k;
+  if (!k) return;
+  const path = k.split('.').map(p => p === 'r' ? 'rows' : p === 'c' ? 'contractors' : p).join('.');
+  setPath(S.draft, path, t.value);
+  if (/\.eqId$/.test(k)) {
+    const e = eqOf(t.value), base = path.replace(/eqId$/, '');
+    setPath(S.draft, base + 'type', e ? e.type || '' : ''); setPath(S.draft, base + 'model', e ? e.name : ''); if (e && e.code) setPath(S.draft, base + 'code', e.code);
+    const y = window.scrollY; render(); window.scrollTo(0, y);
+  }
+}
+
+/* ================= signature ================= */
+function initSig() {
+  const cv = $('#sig');
+  if (!cv) return;
+  const rect = cv.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(300, rect.width) * dpr;
+  cv.height = 130 * dpr;
+  cv.style.width = '100%';
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#c0392b';
+  if (S.draft.signature) {
+    const img = new Image();
+    img.onload = () => ctx.drawImage(img, 0, 0, rect.width, 130);
+    img.src = S.draft.signature;
+  }
+  let drawing = false;
+  const pt = (e) => { const r = cv.getBoundingClientRect(); const p = e.touches ? e.touches[0] : e; return { x: p.clientX - r.left, y: p.clientY - r.top }; };
+  const down = (e) => { drawing = true; const p = pt(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); e.preventDefault(); };
+  const move = (e) => { if (!drawing) return; const p = pt(e); ctx.lineTo(p.x, p.y); ctx.stroke(); e.preventDefault(); };
+  const up = () => {
+    if (!drawing) return;
+    drawing = false;
+    const off = document.createElement('canvas');
+    off.width = 420; off.height = Math.round(420 * 130 / Math.max(300, rect.width));
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#ffffff';
+    octx.fillRect(0, 0, off.width, off.height);
+    octx.drawImage(cv, 0, 0, off.width, off.height);
+    S.draft.signature = off.toDataURL('image/jpeg', 0.6);
+  };
+  cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  $('#clearSig').onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); S.draft.signature = ''; };
+}
+
+/* ================= submit ================= */
+async function submitReport() {
+  const d = S.draft;
+  const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
+  if (!d.contractors.some(c => c.name.trim())) { toast('اكتب اسم المقاول'); return; }
+  if (!rows.some(r => r.type && rowCalc(r).work > 0)) { toast('ضيف معدة واحدة على الأقل بساعات عمل'); return; }
+  if (!d.employeeName.trim()) { toast('اكتب اسم الموظف'); return; }
+  if (!d.signature) { toast('التوقيع مطلوب'); return; }
+
+  const dup = d.editingId ? null : S.reports.find(r => r.status !== 'canceled' && r.date === d.date && r.shift === d.shift
+    && (r.contractors || []).some(c => c.name === d.contractors[0].name)
+    && (r.employee?.name === d.employeeName));
+  if (dup) {
+    const ok = await confirmBox(`في تقرير تاني بنفس اليوم والوردية والمقاول (رقم ${dup.seq}). تحب تكمل؟`);
+    if (!ok) return;
+  }
+
+  const btn = $('#submitBtn');
+  btn.disabled = true; btn.textContent = 'بيتسلم…';
+  try {
+    const seq = d.editingId ? d.editingSeq : await api.nextSeq();
+    const rep = {
+      seq, date: d.date, shift: d.shift, place: d.place, client: d.client, cargo: d.cargo,
+      supervisor: d.supervisor, notes: d.notes,
+      employee: { name: d.employeeName, phone: d.employeePhone },
+      contractors: d.contractors.map(c => ({ name: c.name, rows: c.rows.map(r => ({ ...r, work: rowCalc(r).work })) })),
+      signature: d.signature, status: 'submitted', createdBy: api.uid
+    };
+    rep.totals = totalsOf(rep);
+    if (d.editingId) { const { seq: _s, createdBy: _c, ...fields } = rep; await api.updateReport(d.editingId, { ...fields, status: 'submitted' }); } else await api.addReport(rep);
+    const wasEdit = !!d.editingId;
+    S.draft = newDraft();
+    modal(`<h3>${wasEdit ? `اتبعت التقرير رقم ${seq} تاني للتشغيل ✅` : `اتسلم التقرير رقم ${seq} ✅`}</h3>
+      <p>التقرير بقى في قاعدة البيانات المشتركة، وأي جهاز تاني بيفتح السيستم هيشوفه على طول.</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">تم</button>
+      <button class="btn small gold" id="printNow">طباعة التقرير</button></div>`);
+    $('#printNow').onclick = () => { closeModal(); printReport(rep); };
+    renderForm();
+  } catch (e) {
+    console.error(e);
+    toast('حصلت مشكلة في التسليم، جرب تاني');
+    btn.disabled = false; btn.textContent = S.draft.editingId ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير';
+  }
+}
+function confirmBox(msg) {
+  return new Promise((res) => {
+    modal(`<h3>تأكيد</h3><p>${esc(msg)}</p>
+      <div class="acts"><button class="btn small ghost" id="no">رجوع</button><button class="btn small gold" id="yes">كمل</button></div>`);
+    $('#yes').onclick = () => { closeModal(); res(true); };
+    $('#no').onclick = () => { closeModal(); res(false); };
+  });
+}
+
+/* ================= list ================= */
+const monthOf = (r) => String((r && r.date) || '').slice(0, 7);
+function closedList() { try { return JSON.parse(localStorage.getItem('eq_closed') || '[]'); } catch (e) { return []; } }
+function isArchived(r) { return api.mode === 'server' ? !!r.archived : closedList().includes(monthOf(r)); }
+function visibleReports() {
+  const all = (S.reports || []).filter(r => !isArchived(r));
+  if (S.role === 'employee') return all.filter(r => (r.employee?.name || '') === S.me.name || r.createdBy === (S.srv && S.srv.username));
+  if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => c.name === S.me.contractor));
+  return all;
+}
+function statusBadge(s) {
+  if (s === 'confirmed') return '<span class="badge conf">معتمد</span>';
+  if (s === 'canceled') return '<span class="badge canc">ملغي</span>';
+  if (s === 'rejected') return '<span class="badge canc">مرفوض</span>';
+  return '<span class="badge sub">بانتظار الاعتماد</span>';
+}
+const STATUS_ORDER = { submitted: 0, rejected: 1, confirmed: 2, canceled: 3 };
+const rejectedMine = () => visibleReports().filter(r => r.status === 'rejected');
+function updateBadges() {
+  const t = document.querySelector('[data-tab=rejected]');
+  if (t) { const n = rejectedMine().length; t.textContent = n ? `المرفوضة (${n})` : 'المرفوضة'; t.classList.toggle('alert', n > 0); }
+  const l = document.querySelector('[data-tab=list]');
+  if (l && S.role === 'ops') { const n = visibleReports().filter(r => r.status === 'submitted').length; l.textContent = n ? `التقارير (${n} جديد)` : 'التقارير'; }
+}
+function renderRejected() {
+  const list = rejectedMine().sort((x, y) => y.seq - x.seq);
+  view.innerHTML = `
+    <div class="card"><h2>التقارير المرفوضة <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
+      <p class="hint" style="margin:2px 0 0">دي التقارير اللي التشغيل رجّعها. دي الحالة الوحيدة اللي تقدر تعدّل فيها. عدّل وابعتها تاني وهترجع للتشغيل بانتظار الاعتماد.</p></div>
+    ${list.length ? list.map(r => `<div class="rep" data-rep="${r.id}" style="border-inline-start:5px solid #d92d20">
+      <div class="seq">#${r.seq}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div>
+      <div class="m">${fmtDate(r.date)} · ${shiftLabel(r.shift)}</div>
+      <div class="m" style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</div></div>${statusBadge('rejected')}</div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير مرفوضة. 👌</div></div>'}`;
+  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+}
+function renderList() {
+  let list = visibleReports();
+  if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
+  if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
+  const pend = list.filter(r => r.status === 'submitted').length;
+  view.innerHTML = `
+    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div><h2 style="margin:0">التقارير <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
+      <p class="hint" style="margin:2px 0 0">${S.role === 'ops' ? `بانتظار اعتمادك: <b style="color:#b8860b">${pend}</b> · بتتحدث لحظيًا` : 'بتتحدث لحظيًا على كل الأجهزة'}</p></div>
+      <div style="display:flex;gap:6px">
+        <button class="btn ghost small" id="exportBtn">تصدير</button>
+        <button class="btn ghost small" id="refresh">تحديث</button>
+      </div>
+    </div>
+    ${list.length ? list.map(r => reportCard(r)).join('') : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
+    <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
+  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  $('#refresh').onclick = () => { api.mode === 'local' ? api._emitLocal() : renderList(); toast('اتحدث'); };
+  $('#exportBtn').onclick = () => exportModal(list);
+}
+
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+function exportModal(list) {
+  modal(`<h3>تصدير البيانات</h3>
+    <p>الملف بينزل على جهازك، وتقدر تفتحه بإكسيل أو تحتفظ به كنسخة احتياطية.</p>
+    <div class="acts" style="flex-wrap:wrap">
+      <button class="btn small gold" id="expCsv">إكسيل (CSV)</button>
+      <button class="btn small" id="expJson">JSON كامل</button>
+      <button class="btn small ghost" id="impBtn">استيراد نسخة</button>
+      <button class="btn small ghost" onclick="__closeModal()">إغلاق</button>
+    </div>
+    <p class="hint" style="margin-top:10px">الاستيراد بيضيف التقارير اللي في ملف JSON، وبيتجاهل أي تقرير بنفس الرقم موجود بالفعل.</p>
+    <input type="file" id="impFile" accept="application/json,.json" hidden>`);
+  const stamp = todayISO();
+  $('#expCsv').onclick = () => { download(`equipment-reports-${stamp}.csv`, toCSV(list), 'text/csv;charset=utf-8'); closeModal(); toast('نزل ملف الإكسيل'); };
+  $('#expJson').onclick = () => { download(`equipment-reports-${stamp}.json`, JSON.stringify(list, null, 2), 'application/json'); closeModal(); toast('نزل ملف JSON'); };
+  $('#impBtn').onclick = () => $('#impFile').click();
+  $('#impFile').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!Array.isArray(data)) throw new Error('bad file');
+      const existing = new Set((S.reports || []).map(r => r.seq));
+      let added = 0;
+      for (const rep of data) {
+        if (!rep || typeof rep.seq !== 'number' || existing.has(rep.seq)) continue;
+        const copy = { ...rep };
+        delete copy.id;
+        await api.addReport(copy);
+        existing.add(rep.seq);
+        added++;
+      }
+      closeModal();
+      toast(`اتضاف ${added} تقرير من الملف`);
+      renderList();
+    } catch (err) {
+      console.warn(err);
+      toast('الملف مش مقروء، اتأكد إنه ملف JSON من نفس السيستم');
+    }
+  };
+}
+function toCSV(list) {
+  const money = seesMoney();
+  const head = ['رقم التقرير', 'التاريخ', 'الوردية', 'المكان', 'العميل', 'البضاعة', 'المقاول', 'نوع المعدة', 'الكود', 'من', 'إلى', 'توقف', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'خصم نقدي'];
+  if (money) head.push('سعر الساعة', 'المستحق');
+  head.push('ملاحظة المعدة', 'ملاحظات عامة', 'الموظف', 'التليفون', 'الحالة');
+  const rows = [head];
+  list.forEach(r => (r.contractors || []).forEach(c => (c.rows || []).forEach(x => {
+    const cc = rowCalc(x);
+    const line = [r.seq, r.date, shiftLabel(r.shift), r.place || '', r.client || '', r.cargo || '', c.name || '', eqName(x), x.code || '', x.start || '', x.end || '', num(x.stop), cc.work, cc.wait, num(x.discH), num(x.discCash)];
+    if (money) line.push(cc.rate.work, Math.round(cc.money));
+    line.push(x.note || '', (r.notes || '').replace(/\n/g, ' '), r.employee?.name || '', r.employee?.phone || '', r.status === 'confirmed' ? 'معتمد' : r.status === 'canceled' ? 'ملغي' : r.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد');
+    rows.push(line);
+  })));
+  const esc2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  return '\uFEFF' + rows.map(r => r.map(esc2).join(',')).join('\r\n');
+}
+function reportCard(r) {
+  const t = r.totals || totalsOf(r);
+  const contractors = (r.contractors || []).map(c => c.name).filter(Boolean).join(' · ');
+  const equipCount = (r.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
+  return `
+    <div class="rep" data-rep="${r.id}">
+      <div class="seq">#${r.seq}</div>
+      <div class="body">
+        <div class="t">${esc(contractors || 'بدون مقاول')}</div>
+        <div class="m">${fmtDate(r.date)} · ${shiftLabel(r.shift)} · ${esc(r.employee?.name || '')} · ${equipCount} معدة</div>
+        <div class="m">ساعات العمل ${fmt(t.work)} · انتظار ${fmt(t.wait)}${seesMoney() ? ` · <b>${fmt(t.money)} ج</b>` : ''}</div>
+      </div>
+      ${statusBadge(r.status)}
+    </div>`;
+}
+function openReport(id) {
+  const r = S.reports.find(x => x.id === id);
+  if (!r) return;
+  const t = r.totals || totalsOf(r);
+  const rowsHTML = (r.contractors || []).map(c => `
+    <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
+      <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px">
+        <tr style="background:#f1f5f9"><th style="border:1px solid #e2e8f0;padding:4px">المعدة</th><th style="border:1px solid #e2e8f0;padding:4px">الكود</th><th style="border:1px solid #e2e8f0;padding:4px">عمل</th><th style="border:1px solid #e2e8f0;padding:4px">انتظار</th><th style="border:1px solid #e2e8f0;padding:4px">خصم</th></tr>
+        ${(c.rows || []).map(x => `<tr><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${esc(eqName(x))}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${esc(x.code)}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${fmt(rowCalc(x).work)}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${fmt(num(x.wait))}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${fmt(num(x.discH))}</td></tr>`).join('')}
+      </table>
+    </div>`).join('');
+  const money = seesMoney() ? `<p><b>المستحق: ${fmt(t.money)} جنيه</b></p>` : '';
+  const actions = [];
+  actions.push(`<button class="btn small gold" id="mPrint">طباعة</button>`);
+  if ((S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small danger" id="mReject">رفض</button>`);
+  if (S.role === 'employee' && r.status === 'rejected') actions.push(`<button class="btn small gold" id="mEdit">تعديل وإعادة إرسال</button>`);
+  if (S.role === 'admin' && adminSession()) {
+    if (r.status !== 'confirmed' && r.status !== 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`);
+    if (r.status !== 'canceled') actions.push(`<button class="btn small danger" id="mCancel">إلغاء التقرير</button>`);
+  }
+  actions.push(`<button class="btn small ghost" onclick="__closeModal()">إغلاق</button>`);
+  modal(`<h3>تقرير رقم ${r.seq} ${statusBadge(r.status)}</h3>
+    <p class="hint">${fmtDate(r.date)} · ${shiftLabel(r.shift)} · ${esc(r.place || '')} ${r.client ? '· ' + esc(r.client) : ''}</p>
+    ${rowsHTML}
+    <p style="margin-top:10px">ساعات العمل: <b>${fmt(t.work)}</b> · الانتظار: <b>${fmt(t.wait)}</b> · الخصم: <b>${fmt(t.discH)} ساعة</b></p>
+    ${money}
+    ${r.notes ? `<p class="hint">ملاحظات: ${esc(r.notes)}</p>` : ''}
+    ${r.status === 'rejected' ? `<p style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</p>` : ''}
+    <div class="acts" style="margin-top:12px;flex-wrap:wrap">${actions.join('')}</div>`);
+  $('#mPrint').onclick = () => { closeModal(); printReport(r); };
+  if ($('#mConfirm')) $('#mConfirm').onclick = async () => { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('تم اعتماد التقرير'); };
+  if ($('#mCancel')) $('#mCancel').onclick = async () => { await api.updateReport(r.id, { status: 'canceled' }); closeModal(); toast('اتلغى التقرير'); };
+  if ($('#mReject')) $('#mReject').onclick = () => {
+    modal(`<h3>رفض التقرير رقم ${r.seq}</h3><p class="hint">هيرجع للموظف في تاب «المرفوضة». اكتب سبب الرفض (إجباري).</p>
+      <div class="field"><textarea id="rjWhy" rows="3" placeholder="اكتب السبب بعد «مرفوض بسبب»"></textarea></div>
+      <div class="acts" style="margin-top:10px"><button class="btn small danger" id="rjGo">رفض وإرجاع</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+    $('#rjGo').onclick = async () => { if (!($('#rjWhy').value || '').trim()) { toast('لازم تكتب سبب الرفض'); return; } try { await api.updateReport(r.id, { status: 'rejected', rejectReason: ($('#rjWhy').value || '').trim() }); closeModal(); toast('اترفض التقرير ورجع للموظف'); } catch (e) { toast(e.message || 'مشكلة'); } };
+  };
+  if ($('#mEdit')) $('#mEdit').onclick = () => {
+    S.draft = {
+      editingId: r.id, editingSeq: r.seq, rejectReason: r.rejectReason || '',
+      date: r.date, shift: r.shift, place: r.place, client: r.client, cargo: r.cargo, supervisor: r.supervisor,
+      contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x })) })),
+      notes: r.notes, employeeName: r.employee?.name || '', employeePhone: r.employee?.phone || '', signature: r.signature || ''
+    };
+    S.tab = 'new'; closeModal(); renderChrome(); render();
+  };
+}
+
+/* ================= print ================= */
+function sheetHTML(rep, copy) {
+  const t = rep.totals || totalsOf(rep);
+  const money = copy === 'accounting';
+  const equipCount = (rep.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
+  const cols = money
+    ? ['#', 'نوع المعدة', 'الكود', 'من', 'إلى', 'توقف', 'ساعات العمل', 'انتظار', 'خصم', 'سعر الساعة', 'المستحق', 'ملاحظة']
+    : ['#', 'نوع المعدة', 'الكود', 'من', 'إلى', 'توقف', 'ساعات العمل', 'انتظار', 'خصم', 'ملاحظة'];
+  let i = 0;
+  const body = (rep.contractors || []).map((c) => `
+    <div style="margin-top:6px;font-size:10pt;font-weight:700">المقاول: ${esc(c.name || '—')}</div>
+    <table>
+      <thead><tr>${cols.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>
+      ${(c.rows || []).map(r => {
+        i++;
+        const cc = rowCalc(r);
+        const cells = [`${i}`, esc(eqName(r)), esc(r.code), esc(r.start || '—'), esc(r.end || '—'), fmt(num(r.stop)),
+          fmt(cc.work), fmt(cc.wait), fmt(cc.discH)];
+        if (money) cells.push(fmt(cc.rate.work), fmt(Math.round(cc.money)));
+        cells.push(esc(r.note || ''));
+        return `<tr>${cells.map(v => `<td>${v}</td>`).join('')}</tr>`;
+      }).join('')}
+      </tbody>
+    </table>`).join('');
+
+  return `
+  <section class="sheet">
+    ${printBrand()}
+    <div class="hdr">
+      <div>
+        <h2>تقرير معدات</h2>
+        <div style="font-size:9.5pt">${esc(rep.place || '')}${rep.client ? ' — ' + esc(rep.client) : ''}</div>
+      </div>
+      <div class="meta">
+        <div><b>رقم التقرير:</b> ${rep.seq}</div>
+        <div><b>التاريخ:</b> ${fmtDate(rep.date)}</div>
+        <div><b>الوردية:</b> ${shiftLabel(rep.shift)}</div>
+      </div>
+    </div>
+    <div class="kv">
+      <div><b>العميل:</b> ${esc(rep.client || '—')}</div>
+      <div><b>نوع البضاعة:</b> ${esc(rep.cargo || '—')}</div>
+      <div><b>عدد المعدات:</b> ${equipCount}</div>
+      <div><b>مشرف الوردية:</b> ${esc(rep.supervisor || '—')}</div>
+      <div><b>الموظف:</b> ${esc(rep.employee?.name || '—')}</div>
+      <div><b>التليفون:</b> ${esc(rep.employee?.phone || '—')}</div>
+    </div>
+    ${body}
+    <table style="margin-top:8px">
+      <tfoot>
+        <tr><td colspan="6" style="text-align:start">الإجمالي</td>
+          <td>${fmt(t.work)}</td><td>${fmt(t.wait)}</td><td>${fmt(t.discH)}</td>
+          ${money ? `<td colspan="2">${fmt(Math.round(t.money))} ج</td>` : ''}
+          <td></td></tr>
+      </tfoot>
+    </table>
+    <div class="notes"><b>ملاحظات:</b> ${esc(rep.notes || '')}</div>
+    <div class="foot">
+      <div class="box">توقيع الموظف ${rep.signature ? `<div><img class="sigimg" src="${rep.signature}" alt=""></div>` : ''}</div>
+      <div class="box">مشرف الوردية</div>
+      <div class="box">${money ? 'الحسابات' : 'إدارة التشغيل'}</div>
+    </div>
+    <div class="copy">${money ? 'نسخة الحسابات' : 'نسخة إدارة التشغيل'} — تقرير رقم ${rep.seq}</div>
+  </section>`;
+}
+function printReport(rep) {
+  const copies = seesMoney() ? ['ops', 'accounting'] : ['ops'];
+  view.innerHTML = `
+    <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between">
+      <div><b>معاينة الطباعة</b><div class="hint">مقاس A4 · ${copies.length === 2 ? 'نسختين' : 'نسخة واحدة'}</div></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn small gold" id="doPrint">طباعة</button>
+        <button class="btn small ghost" id="backList">رجوع</button>
+      </div>
+    </div>
+    ${copies.map(c => sheetHTML(rep, c)).join('')}`;
+  $('#doPrint').onclick = () => window.print();
+  $('#backList').onclick = () => { S.tab = 'list'; renderChrome(); render(); };
+}
+
+/* ================= prices ================= */
+function renderEquip() {
+  const canEdit = S.role === 'accounting' || (S.role === 'admin' && !!adminSession());
+  if (!canEdit) { renderForm(); return; }
+  if (S.eqView && !contractorsAll().includes(S.eqView)) S.eqView = null;
+  if (S.eqView) renderContractorEquip(S.eqView); else renderContractorsList();
+}
+function renderContractorsList() {
+  const names = contractorsAll();
+  const q = (S.eqQuery || '').trim().toLowerCase();
+  const cnt = (n) => (S.equipment || []).filter(e => e.contractor === n).length;
+  const shown = names.filter(n => !q || n.toLowerCase().includes(q));
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">+</span> إضافة مقاول</h2>
+      <div style="display:flex;gap:8px"><input id="ctN" placeholder="اسم المقاول" style="flex:1;font:inherit;padding:12px;border:1px solid var(--line);border-radius:12px"><button class="btn gold small" id="ctAdd">إضافة</button></div>
+      <p class="hint" style="margin-top:8px">اكتب اسم المقاول، وبعدها افتحه وسجّل معداته وأسعارها. الأسعار ظاهرة للحسابات والمسؤولين بس.</p>
+    </div>
+    ${names.length > 6 ? `<div class="card" style="padding:12px"><div class="field"><label>بحث</label><input id="eqQ" value="${esc(S.eqQuery || '')}" placeholder="ابحث باسم المقاول"></div></div>` : ''}
+    <div class="card"><h2>المقاولين <span class="pill" style="margin-inline-start:6px">${names.length}</span></h2>
+      ${shown.length ? shown.map(n => `<div class="rep" data-ct="${esc(n)}"><div class="seq">${cnt(n)}</div><div class="body"><div class="t">${esc(n)}</div><div class="m">${cnt(n)} معدة</div></div><span style="color:var(--muted)">‹</span></div>`).join('') : `<div class="empty">${names.length ? 'مفيش نتايج.' : 'لسه مفيش مقاولين. ضيف أول مقاول من فوق.'}</div>`}
+    </div>`;
+  $('#ctAdd').onclick = async () => { const nm = $('#ctN').value.trim(); try { await api.ctAdd(nm); toast('اتضاف المقاول'); S.eqView = nm; renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); } };
+  if ($('#eqQ')) $('#eqQ').oninput = (e) => { S.eqQuery = e.target.value; const pos = e.target.selectionStart; renderContractorsList(); const el = $('#eqQ'); el.focus(); el.setSelectionRange(pos, pos); };
+  $$('[data-ct]').forEach(n => n.onclick = () => { S.eqView = n.dataset.ct; S.eqQuery = ''; renderEquip(); window.scrollTo(0, 0); });
+}
+function renderContractorEquip(name) {
+  const list = (S.equipment || []).filter(e => e.contractor === name).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
+  view.innerHTML = `
+    <div class="card" style="display:flex;align-items:center;gap:10px">
+      <button class="btn ghost small" id="eqBack">→ المقاولين</button>
+      <div style="flex:1;min-width:0"><b style="font-size:16px">${esc(name)}</b><div class="hint">${list.length} معدة</div></div>
+      <button class="btn ghost small" id="ctRen">تغيير الاسم</button>
+    </div>
+    <div class="card">
+      <h2><span class="n">+</span> إضافة معدة لـ ${esc(name)}</h2>
+      <div class="grid">
+        <div class="field"><label>اسم / موديل المعدة</label><input id="eqN" placeholder="مثال: حفار 1"></div>
+        <div class="field"><label>النوع</label><input id="eqT" list="dlEqT" placeholder="مثال: حفار"><datalist id="dlEqT">${typesAll().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+        <div class="field"><label>الكود</label><input id="eqK" placeholder="اختياري"></div>
+        <div class="field"><label>&nbsp;</label><span></span></div>
+        <div class="field"><label>سعر ساعة العمل</label><input id="eqW" inputmode="decimal"></div>
+        <div class="field"><label>سعر ساعة الانتظار</label><input id="eqWt" inputmode="decimal" placeholder="نص السعر"></div>
+      </div>
+      <button class="btn gold" id="eqAdd" style="width:100%;margin-top:10px">إضافة المعدة</button>
+    </div>
+    <div class="card"><h2>معدات ${esc(name)}</h2>
+      ${list.length ? list.map(e => `<div class="eq eqrow" data-eid="${esc(e.id)}" style="background:#fff">
+        <div class="grid">
+          <div class="field"><label>اسم / موديل</label><input data-f="name" value="${esc(e.name)}"></div>
+          <div class="field"><label>النوع</label><input data-f="type" list="dlEqT" value="${esc(e.type || '')}"></div>
+          <div class="field"><label>الكود</label><input data-f="code" value="${esc(e.code || '')}"></div>
+          <div class="field"><label>&nbsp;</label><span></span></div>
+          <div class="field"><label>سعر العمل / ساعة</label><input data-f="work" inputmode="decimal" value="${e.work ?? ''}"></div>
+          <div class="field"><label>سعر الانتظار / ساعة</label><input data-f="wait" inputmode="decimal" value="${e.wait ?? ''}"></div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small gold" data-eqsave="${esc(e.id)}">حفظ</button><button class="btn small danger" data-eqdel="${esc(e.id)}">حذف</button></div></div>`).join('') : '<div class="empty">لسه مفيش معدات للمقاول ده. ضيف أول معدة من فوق.</div>'}
+      <button class="btn danger small" id="ctDel" style="width:100%;margin-top:6px">حذف المقاول ومعداته</button>
+    </div>`;
+  const val = (id) => ($(id).value || '').trim();
+  $('#eqBack').onclick = () => { S.eqView = null; renderEquip(); };
+  $('#ctRen').onclick = async () => { const to = prompt('الاسم الجديد للمقاول', name); if (!to || to.trim() === name) return; try { await api.ctRename(name, to.trim()); S.eqView = to.trim(); toast('اتغير الاسم'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); } };
+  $('#ctDel').onclick = async () => { if (!(await confirmBox(`حذف ${name} وكل معداته (${list.length})؟ التقارير القديمة بتحتفظ بالأسعار اللي اتسجلت وقت التسليم.`))) return; await api.ctDel(name); S.eqView = null; toast('اتحذف المقاول'); renderEquip(); };
+  $('#eqAdd').onclick = async () => {
+    try {
+      const w = num(val('#eqW'));
+      await api.eqSave({ contractor: name, name: val('#eqN'), type: val('#eqT'), code: val('#eqK'), work: w, wait: num(val('#eqWt')) || Math.round(w / 2) });
+      toast('اتضافت المعدة'); renderEquip();
+    } catch (e) { toast(e.message || 'مشكلة'); }
+  };
+  $$('[data-eqsave]').forEach(b => b.onclick = async () => {
+    const row = b.closest('.eqrow'), cur = eqOf(b.dataset.eqsave); const g = (f) => row.querySelector(`[data-f=${f}]`).value.trim();
+    try { await api.eqSave({ id: cur.id, contractor: cur.contractor, name: g('name'), type: g('type'), code: g('code'), work: num(g('work')), wait: num(g('wait')) }); toast('اتحفظت'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
+  });
+  $$('[data-eqdel]').forEach(b => b.onclick = async () => {
+    if (!(await confirmBox('حذف المعدة دي؟ التقارير القديمة بتحتفظ بالسعر اللي اتسجل وقت التسليم.'))) return;
+    await api.eqDel(b.dataset.eqdel); toast('اتحذفت'); renderEquip();
+  });
+}
+
+/* ================= health (admin dashboard) ================= */
+const PING_KEY = 'eq_pinglog';
+function readPings() { try { return JSON.parse(localStorage.getItem(PING_KEY) || '[]'); } catch (e) { return []; } }
+function addPing(p) {
+  const all = readPings();
+  all.push({ t: new Date().toISOString(), ...p });
+  localStorage.setItem(PING_KEY, JSON.stringify(all.slice(-20)));
+}
+function bytesOfReports() {
+  try { return new Blob([JSON.stringify(S.reports || [])]).size; } catch (e) { return 0; }
+}
+function kb(n) { return (n / 1024).toFixed(n < 102400 ? 1 : 0) + ' كيلو'; }
+function healthVerdict() {
+  const pings = readPings();
+  const last = pings[pings.length - 1];
+  const last5 = pings.slice(-5);
+  const avg = last5.length ? Math.round(last5.reduce((a, p) => a + (p.ms || 0), 0) / last5.length) : null;
+  const errs = readErrs();
+  const hourAgo = Date.now() - 3600e3;
+  const recentErrs = errs.filter(e => new Date(e.t).getTime() > hourAgo).length;
+  let state = 'stable';
+  if (!last) state = 'unknown';
+  else if (!last.ok) state = 'down';
+  else if (avg > 1200 || recentErrs > 0) state = 'warn';
+  return { last, avg, recentErrs, errs, pings, state };
+}
+
+async function renderHealth(runTest) {
+  if (runTest) { for (let i = 0; i < 3; i++) { const r = await api.ping(); addPing(r); } }
+  else if (!readPings().length) { addPing(await api.ping()); }
+  const h = healthVerdict();
+  const label = { stable: 'مستقر', warn: 'فيه تنبيه', down: 'مشكلة في الاتصال', unknown: 'لسه مفيش قياس' }[h.state];
+  const color = { stable: '#12805c', warn: '#b8860b', down: '#b3261e', unknown: '#5b6b7c' }[h.state];
+  const bytes = bytesOfReports();
+  const quota = 1024 * 1024 * 1024;
+  const pct = Math.min(100, (bytes / quota) * 100);
+  const projId = (typeof firebaseConfig !== 'undefined' && firebaseConfig.projectId) || '<PROJECT_ID>';
+  const isLocal = api.mode === 'local';
+  const shownLabel = isLocal ? 'معاينة محلية' : label;
+  const shownColor = isLocal ? '#5b6b7c' : color;
+  const mem = (typeof performance !== 'undefined' && performance.memory)
+    ? { used: Math.round(performance.memory.usedJSHeapSize / 1048576), limit: Math.round(performance.memory.jsHeapSizeLimit / 1048576) }
+    : null;
+  const errs = h.errs.slice(-8).reverse();
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">ح</span> حالة النظام</h2>
+      <p class="hint" style="margin:-4px 0 10px">مراقبة الاتصال بقاعدة البيانات وسرعة الرد وحجم البيانات وأخطاء الأجهزة.</p>
+      <div class="eq" style="background:${shownColor};color:#fff;border:0">
+        <div class="head" style="color:#fff"><span class="idx" style="background:rgba(255,255,255,.2)">${h.state === 'stable' ? '✓' : '!'}</span>
+          <b style="font-size:16px">${shownLabel}</b></div>
+        <div style="padding:0 12px 12px;font-size:13px;opacity:.95">
+          ${h.last ? (h.last.ok ? `آخر رد ${isLocal ? '(معاينة محلية)' : 'من قاعدة البيانات'}: ${h.last.ms} مللي ثانية` : `آخر محاولة فشلت: ${esc(h.last.error || '')}`) : 'اضغط «اختبار الاتصال»'}
+          ${h.avg != null ? ` · المتوسط: ${h.avg} مللي` : ''}
+        </div>
+      </div>
+      <button class="btn gold" id="runTest" style="width:100%;margin-top:10px">اختبار الاتصال الآن</button>
+      ${isLocal ? '<p class="hint" style="margin:8px 0 0">إنت في معاينة محلية على المتصفح، فالأرقام دي مش من قاعدة بيانات حقيقية. بعد التشغيل على السيرفر بتتقاس فعلًا.</p>' : ''}
+    </div>
+
+    <div class="card">
+      <h2><span class="n">١</span> الاتصال وقاعدة البيانات</h2>
+      <div class="grid">
+        <div class="field"><label>الوضع</label><div><b>${api.mode === 'firestore' ? 'Firebase متصل' : (api.mode === 'server' ? 'سيرفر الشركة (SQLite)' : 'معاينة محلية (مفيش قاعدة بيانات)')}</b></div></div>
+        <div class="field"><label>حالة الشبكة</label><div><b>${navigator.onLine ? 'الجهاز متصل بالإنترنت' : 'الجهاز مش متصل'}</b></div></div>
+        <div class="field"><label>عدد التقارير</label><div><b>${fmt((S.reports || []).length)}</b></div></div>
+        <div class="field"><label>آخر تقرير</label><div><b>${(S.reports || []).length ? '#' + fmt(S.reports[0].seq) + ' · ' + fmtDate(S.reports[0].date || '') : '—'}</b></div></div>
+      </div>
+      <p class="hint" style="margin-top:8px">الاختبار بيكتب سطر صغير في قاعدة البيانات ويقراه تاني، فلو رد يبقى الاتصال شغال فعلًا مش مجرد إن الجهاز على النت.</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">٢</span> المساحة</h2>
+      <div class="usage"><span style="width:${Math.max(pct, 0.5).toFixed(1)}%"></span></div>
+      <p class="hint" style="margin:8px 0 0">حجم التقارير الحالية: <b>${kb(bytes)}</b> من أصل ١ جيجا في الخطة المجانية (${pct.toFixed(1)}%).</p>
+      <div class="grid" style="margin-top:6px">
+        <div class="field"><label>ذاكرة المتصفح على الجهاز</label><div><b>${mem ? mem.used + ' من ' + mem.limit + ' ميجا' : 'المتصفح مش بيوفر الرقم'}</b></div></div>
+        <div class="field"><label>ذاكرة الجهاز</label><div><b>${(navigator.deviceMemory ? navigator.deviceMemory + ' جيجا' : '—')}</b></div></div>
+      </div>
+      <p class="hint">الرقم ده تقدير لحجم بيانات التقارير نفسها. المساحة الكاملة والقراءات والكتابات اليومية بتتشوف من لوحة Firebase → Usage.</p>
+      <a class="btn ghost small" href="https://console.firebase.google.com/project/${projId}/usage" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">فتح لوحة الاستخدام</a>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">٣</span> سجل الأخطاء (${h.errs.length})</h2>
+      <p class="hint" style="margin:-4px 0 10px">آخر الأخطاء اللي حصلت على الأجهزة اللي فتحت السيستم من المتصفح ده. آخر ساعة: ${h.recentErrs}.</p>
+      ${errs.length ? errs.map(e => `<div class="rep" style="cursor:default">
+        <div class="seq" style="font-size:10px">${esc(new Date(e.t).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }))}</div>
+        <div class="body"><div class="t" style="font-size:13px">${esc(e.kind)}</div><div class="m" style="word-break:break-word">${esc(e.msg)}</div></div>
+      </div>`).join('') : '<div class="empty">مفيش أخطاء مسجلة</div>'}
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn ghost small" id="errRefresh">تحديث</button>
+        <button class="btn ghost small" id="errClear">مسح السجل</button>
+      </div>
+      <p class="hint" style="margin-top:8px">الأخطاء بتتسجل على الجهاز اللي حصل عليها الخطأ. لجمعها من كل الأجهزة في مكان واحد محتاج خدمة مراقبة خارجية، ودي مش على الخطة المجانية.</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">٤</span> آخر القياسات</h2>
+      ${h.pings.length ? `<div class="grid">${h.pings.slice(-6).reverse().map(p => `
+        <div class="field"><label>${esc(new Date(p.t).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }))}</label>
+        <div><b style="color:${p.ok ? '#12805c' : '#b3261e'}">${p.ok ? p.ms + ' مللي' : 'فشل'}</b></div></div>`).join('')}</div>`
+      : '<div class="empty">مفيش قياسات</div>'}
+    </div>`;
+
+  if (api.mode === 'server') {
+    api.call('GET', '/api/stats').then((st) => {
+      const card = document.createElement('div'); card.className = 'card';
+      card.innerHTML = `<h2><span class="n">س</span> السيرفر</h2><div class="grid">
+        <div class="field"><label>ذاكرة السيرفر المستخدمة</label><div><b>${st.rssMB} ميجا من ${st.totalMemMB} (فاضل ${st.freeMemMB})</b></div></div>
+        <div class="field"><label>حِمل المعالج</label><div><b>${st.load.map(x => x.toFixed(2)).join(' / ')}</b></div></div>
+        <div class="field"><label>مساحة القرص الفاضية</label><div><b>${st.diskFreeMB != null ? st.diskFreeMB + ' ميجا من ' + st.diskTotalMB : '—'}</b></div></div>
+        <div class="field"><label>حجم قاعدة البيانات</label><div><b>${kb(st.dbBytes)}</b></div></div>
+        <div class="field"><label>مدة التشغيل</label><div><b>${Math.floor(st.uptimeSec / 3600)} ساعة</b></div></div>
+        <div class="field"><label>نسخة Node</label><div><b>${esc(st.node)}</b></div></div></div>`;
+      view.insertBefore(card, view.children[1]);
+    }).catch(() => {});
+    api.call('GET', '/api/errors').then((list) => {
+      const box = document.createElement('div'); box.className = 'card';
+      box.innerHTML = `<h2><span class="n">٥</span> أخطاء كل الأجهزة (${list.length})</h2>` + (list.length ? list.slice(0, 10).map(e => `<div class="rep" style="cursor:default"><div class="seq" style="font-size:10px">${esc(new Date(e.t).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }))}</div><div class="body"><div class="t" style="font-size:13px">${esc(e.username || '')} · ${esc(e.kind)}</div><div class="m" style="word-break:break-word">${esc(e.msg)}</div></div></div>`).join('') : '<div class="empty">مفيش أخطاء</div>');
+      view.appendChild(box);
+    }).catch(() => {});
+  }
+  $('#runTest').onclick = () => renderHealth(true);
+  $('#errRefresh').onclick = () => renderHealth(false);
+  $('#errClear').onclick = () => { clearErrs(); toast('اتمسح سجل الأخطاء'); renderHealth(false); };
+}
+
+/* ================= vault (encrypted backup, admin only) ================= */
+const BK_KEY = 'eq_lastbackup';
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = (t) => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' }, base,
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptBackup(obj, pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(pass, salt);
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return JSON.stringify({ app: 'equip-vault', v: 1, kdf: 'PBKDF2-SHA256-250000', alg: 'AES-256-GCM', salt: b64(salt), iv: b64(iv), data: b64(data) });
+}
+async function decryptBackup(text, pass) {
+  const f = JSON.parse(text);
+  if (f.app !== 'equip-vault') throw new Error('not a vault file');
+  const key = await deriveKey(pass, unb64(f.salt));
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(f.iv) }, key, unb64(f.data));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+function backupAgeDays() {
+  const t = localStorage.getItem(BK_KEY);
+  return t ? Math.floor((Date.now() - new Date(t).getTime()) / 86400e3) : null;
+}
+
+function renderVault() {
+  if (!adminSession()) { renderAdminLogin(); return; }
+  const age = backupAgeDays();
+  const last = localStorage.getItem(BK_KEY);
+  const overdue = age === null || age >= 7;
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">خ</span> الخزنة</h2>
+      <p class="hint" style="margin:-4px 0 10px">نسخة كاملة من كل بيانات السيستم، مشفرة بكلمة سر من عندك. المسؤولين بس يشوفوها.</p>
+      <div class="eq" style="background:${overdue ? '#b8860b' : '#12805c'};color:#fff;border:0">
+        <div style="padding:12px;font-size:14px"><b>${last ? 'آخر نسخة: ' + new Date(last).toLocaleString('ar-EG') : 'لسه مفيش نسخة احتياطية'}</b>
+        <div style="font-size:12.5px;margin-top:4px">${overdue ? 'اعمل نسخة دلوقتي. المفروض مرة كل أسبوع.' : 'تمام، النسخة حديثة (' + age + ' يوم).'}</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2><span class="n">١</span> نسخة مشفرة بلمسة واحدة</h2>
+      <div class="field" style="margin-bottom:8px"><label>كلمة سر النسخة (احفظها، من غيرها الملف مينفتحش)</label><input id="vkPass" type="password" placeholder="٨ حروف على الأقل" autocomplete="new-password"></div>
+      <div class="field" style="margin-bottom:10px"><label>تأكيد كلمة السر</label><input id="vkPass2" type="password" autocomplete="new-password"></div>
+      <button class="btn gold" id="vkExport" style="width:100%">تنزيل نسخة مشفرة</button>
+      <p class="hint" style="margin-top:8px">فيها: كل التقارير بالتوقيعات، الأسعار وأنواع المعدات، وعداد الترقيم. مش فيها كلمات سر المسؤولين.</p>
+    </div>
+    <div class="card">
+      <h2><span class="n">٢</span> استرجاع من نسخة</h2>
+      <div class="field" style="margin-bottom:8px"><label>كلمة سر النسخة</label><input id="vkPassR" type="password" autocomplete="off"></div>
+      <button class="btn ghost" id="vkImport" style="width:100%">اختيار ملف الخزنة</button>
+      <input type="file" id="vkFile" accept=".vault,.json,application/json" hidden>
+      <p class="hint" style="margin-top:8px">الاسترجاع بيضيف التقارير الناقصة بس (بالرقم) ويحدّث الأسعار، ومبيمسحش حاجة موجودة.</p>
+    </div>
+    <div class="card">
+      <h2><span class="n">٣</span> إيه المحمي</h2>
+      <p class="hint" style="margin:0">التشفير AES-256 داخل المتصفح، والملف مبيتبعتش لأي سيرفر. التذكير الأسبوعي بيظهر هنا وفي تاب «الحالة». النسخ التلقائي بدون ما حد يضغط مش متاح على الخطة المجانية.</p>
+    </div>`;
+  $('#vkExport').onclick = async () => {
+    const a = $('#vkPass').value || '', b = $('#vkPass2').value || '';
+    if (a.length < 8) { toast('كلمة السر ٨ حروف على الأقل'); return; }
+    if (a !== b) { toast('كلمتين السر مش زي بعض'); return; }
+    try {
+      const counter = parseInt(localStorage.getItem('eq_counter') || '0', 10);
+      const maxSeq = (S.reports || []).reduce((m, r) => Math.max(m, r.seq || 0), 0);
+      const payload = { exportedAt: new Date().toISOString(), counter: Math.max(counter, maxSeq), reports: S.reports || [], prices: S.prices || {}, equipment: S.equipment || [], contractors: S.contractors || [] };
+      const out = await encryptBackup(payload, a);
+      download(`equipment-vault-${todayISO()}.vault`, out, 'application/json');
+      localStorage.setItem(BK_KEY, new Date().toISOString());
+      toast('نزلت النسخة المشفرة'); renderVault();
+    } catch (e) { console.warn(e); logErr('خزنة', e.message); toast('حصلت مشكلة في التشفير'); }
+  };
+  $('#vkImport').onclick = () => { if (!($('#vkPassR').value || '')) { toast('اكتب كلمة سر النسخة الأول'); return; } $('#vkFile').value = ''; $('#vkFile').click(); };
+  $('#vkFile').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const data = await decryptBackup(await file.text(), $('#vkPassR').value || '');
+      let added = 0;
+      if (api.mode === 'server') { added = await api.restore(data); await api.refresh(); }
+      else {
+        const existing = new Set((S.reports || []).map(r => r.seq));
+        for (const rep of (data.reports || [])) {
+          if (!rep || typeof rep.seq !== 'number' || existing.has(rep.seq)) continue;
+          const copy = { ...rep }; delete copy.id;
+          await api.addReport(copy); existing.add(rep.seq); added++;
+        }
+        for (const [t, v] of Object.entries(data.prices || {})) await api.setPrice(t, v);
+        for (const n of (data.contractors || [])) { try { await api.ctAdd(n); } catch (x) { /* مكرر */ } }
+        for (const e of (data.equipment || [])) { try { await api.eqSave(e); } catch (x) { /* مكرر */ } }
+      }
+      toast(`اتسترجع ${added} تقرير والأسعار`); renderVault();
+    } catch (err) { console.warn(err); toast('كلمة السر غلط أو الملف مش من الخزنة'); }
+  };
+}
+
+/* ================= server login (self-hosted mode) ================= */
+function applySrvSession(me) {
+  S.srv = me; S.role = me.role;
+  localStorage.setItem('eq_role', me.role);
+  const saved = JSON.parse(localStorage.getItem('eq_me') || '{}');
+  if (me.role === 'employee' || me.role === 'contractor') { S.me = saved.srvUser === me.username ? saved : {}; }
+  else S.me = { name: me.name || me.username, phone: '', contractor: '', srvUser: me.username };
+  S.tab = me.role === 'admin' ? 'admin' : (me.role === 'employee' ? 'new' : 'list');
+  S.draft = newDraft();
+}
+function renderServerLogin(needSetup, user) {
+  view.innerHTML = `
+    ${brandBlock()}
+    <div class="card logincard">
+      <h2><span class="n">د</span> تسجيل الدخول</h2>
+      <p class="hint" style="margin:-4px 0 12px">${needSetup ? 'أول دخول لحسابك: اكتب كود الإعداد اللي اتسلملك، واختار كلمة السر بتاعتك.' : 'ادخل باسم المستخدم الخاص بدورك.'}</p>
+      <div class="field" style="margin-bottom:8px"><label>اسم المستخدم</label><input id="lgUser" autocomplete="username" autocapitalize="none" value="${esc(user || '')}" placeholder="مثال: accounting"></div>
+      ${needSetup ? `<div class="field" style="margin-bottom:8px"><label>كود الإعداد</label><input id="lgCode" autocapitalize="characters" placeholder="XXXXXXXXXX"></div>
+        <div class="field" style="margin-bottom:8px"><label>اسمك</label><input id="lgName" placeholder="اسمك"></div>` : ''}
+      <div class="field" style="margin-bottom:12px"><label>${needSetup ? 'كلمة السر الجديدة (٨ حروف على الأقل)' : 'كلمة السر'}</label><input id="lgPass" type="password" autocomplete="${needSetup ? 'new-password' : 'current-password'}"></div>
+      <button class="btn gold" id="lgGo" style="width:100%">${needSetup ? 'تثبيت والدخول' : 'دخول'}</button>
+    </div>`;
+  const go = async () => {
+    const body = { username: $('#lgUser').value.trim(), password: $('#lgPass').value };
+    if (needSetup) { body.setupCode = $('#lgCode').value; body.name = $('#lgName').value; }
+    try {
+      const me = await api.call('POST', '/api/login', body);
+      applySrvSession(me); api.startLive(); await api.refresh(); render();
+    } catch (e) {
+      if (e.status === 409 && !needSetup) { renderServerLogin(true, body.username); return; }
+      toast(e.message || 'مشكلة في الدخول');
+    }
+  };
+  $('#lgGo').onclick = go;
+  view.querySelectorAll('input').forEach(i => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }));
+}
+
+/* ================= monthly close + contractor statements ================= */
+const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const monthLabel = (m) => { const [y, mo] = String(m).split('-'); return `${MONTHS_AR[(parseInt(mo, 10) || 1) - 1]} ${y}`; };
+function statementsFor(month) {
+  const reps = (S.reports || []).filter(r => monthOf(r) === month && r.status !== 'canceled' && r.status !== 'rejected');
+  const by = new Map();
+  for (const r of reps) for (const c of (r.contractors || [])) {
+    const name = c.name || '—';
+    if (!by.has(name)) by.set(name, { name, rows: [], work: 0, wait: 0, discH: 0, gross: 0, discCash: 0, net: 0, unconfirmed: 0 });
+    const st = by.get(name);
+    if (r.status !== 'confirmed') st.unconfirmed++;
+    for (const x of (c.rows || [])) {
+      const cc = rowCalc(x);
+      if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
+      const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
+      st.rows.push(row); st.work += row.work; st.wait += row.wait; st.discH += row.discH; st.gross += row.gross; st.discCash += row.discCash; st.net += row.net;
+    }
+  }
+  const list = Array.from(by.values());
+  list.forEach(st => st.rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.seq - b.seq));
+  return list.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+function statementSheet(st, month) {
+  return `<section class="sheet">
+    ${printBrand()}
+    <div class="hdr"><div><h2>كشف حساب مقاول</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
+      <div class="meta"><div><b>الشهر:</b> ${monthLabel(month)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div></div></div>
+    <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
+      <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
+    <table><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${r.seq}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="4">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
+    ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
+    ${st.unconfirmed ? `<div class="notes">* تقارير لسه غير معتمدة (${st.unconfirmed}). الكشف مبدئي لحد اعتمادها.</div>` : ''}
+    <div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>
+  </section>`;
+}
+function statementsCSV(list, month) {
+  const rows = [['الشهر', 'المقاول', 'التاريخ', 'رقم التقرير', 'المعدة', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'المبلغ قبل الخصم', 'خصم نقدي', 'المستحق', 'معتمد']];
+  for (const st of list) {
+    st.rows.forEach(r => rows.push([month, st.name, r.date, r.seq, r.type, r.code, r.work, r.wait, r.discH, Math.round(r.gross), Math.round(r.discCash), Math.round(r.net), r.status === 'confirmed' ? 'نعم' : 'لا']));
+    rows.push([month, st.name + ' (إجمالي)', '', '', '', '', st.work, st.wait, st.discH, Math.round(st.gross), Math.round(st.discCash), Math.round(st.net), '']);
+  }
+  return '\ufeff' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+}
+function renderStatements(month, only) {
+  const list = statementsFor(month).filter(st => !only || st.name === only);
+  view.innerHTML = `
+    <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between">
+      <div><b>كشوف المقاولين — ${monthLabel(month)}</b><div class="hint">مقاس A4 · كشف لكل مقاول (${list.length})</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn small gold" id="stPrint">طباعة</button>
+        <button class="btn small" id="stCsv">إكسيل</button>
+        <button class="btn small ghost" id="stBack">رجوع</button>
+      </div>
+    </div>
+    ${list.length ? list.map(st => statementSheet(st, month)).join('') : '<div class="card"><div class="empty">مفيش تقارير في الشهر ده.</div></div>'}`;
+  $('#stPrint').onclick = () => { const t = document.title; document.title = `contractor-statements-${month}`; window.print(); document.title = t; };
+  $('#stCsv').onclick = () => { download(`contractor-statements-${month}.csv`, statementsCSV(list, month), 'text/csv;charset=utf-8'); toast('نزل ملف الإكسيل'); };
+  $('#stBack').onclick = () => { S.tab = 'close'; render(); };
+}
+function renderOpsMonth(month, back) {
+  const months = Array.from(new Set((S.reports || []).map(monthOf).filter(Boolean))).sort().reverse();
+  month = month || S.opsMonth || months[0] || todayISO().slice(0, 7); S.opsMonth = month;
+  const reps = visibleReports().filter(r => monthOf(r) === month && r.status !== 'canceled').sort((x, y) => x.seq - y.seq);
+  view.innerHTML = `
+    <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <div><b>تقرير التشغيل الشهري — ${monthLabel(month)}</b><div class="hint">${reps.length} تقرير · بدون أسعار · A4</div></div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <select id="omSel">${(months.length ? months : [month]).map(x => `<option value="${x}" ${x === month ? 'selected' : ''}>${monthLabel(x)}</option>`).join('')}</select>
+        <button class="btn small gold" id="omPdf">تحميل PDF</button>
+        ${back ? '<button class="btn small ghost" id="omBack">رجوع</button>' : ''}
+      </div>
+    </div>
+    <div class="card noprint"><div class="hint">اضغط «تحميل PDF» واختار «حفظ كـ PDF» من نافذة الطباعة، واحتفظ بالملف. التقارير القديمة بترجعلها من الملف ده.</div></div>
+    ${reps.length ? reps.map(r => sheetHTML(r, 'ops')).join('') : '<div class="card"><div class="empty">مفيش تقارير في الشهر ده.</div></div>'}`;
+  $('#omSel').onchange = (e) => renderOpsMonth(e.target.value, back);
+  $('#omPdf').onclick = () => { const t = document.title; document.title = `ops-report-${month}`; window.print(); document.title = t; };
+  if (back) $('#omBack').onclick = () => { S.tab = 'close'; render(); };
+}
+function renderClose() {
+  const isAdm = S.role === 'admin' && !!adminSession();
+  const all = S.reports || [];
+  const months = Array.from(new Set([...all.map(monthOf).filter(Boolean), todayISO().slice(0, 7)])).sort().reverse();
+  if (!S.closeMonth || !months.includes(S.closeMonth)) S.closeMonth = months.find(m => !all.some(r => monthOf(r) === m && isArchived(r))) || months[0];
+  const m = S.closeMonth;
+  const reps = all.filter(r => monthOf(r) === m);
+  const closed = reps.length ? reps.every(isArchived) : (api.mode === 'server' ? false : closedList().includes(m));
+  const live = reps.filter(r => r.status !== 'canceled');
+  const unconf = live.filter(r => r.status !== 'confirmed').length;
+  const sts = statementsFor(m);
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">ش</span> الإقفال الشهري</h2>
+      <div class="field" style="margin-bottom:10px"><label>الشهر</label>
+        <select id="clMonth">${months.map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${monthLabel(x)}${all.some(r => monthOf(r) === x && isArchived(r)) ? ' (مقفول)' : ''}</option>`).join('')}</select></div>
+      <div class="grid">
+        <div class="field"><label>عدد التقارير</label><div><b>${live.length}</b></div></div>
+        <div class="field"><label>معتمدة</label><div><b>${live.length - unconf}</b></div></div>
+        <div class="field"><label>لسه غير معتمدة</label><div><b style="color:${unconf ? '#b8860b' : '#12805c'}">${unconf}</b></div></div>
+        <div class="field"><label>الحالة</label><div><b>${closed ? 'مقفول (أرشيف)' : 'مفتوح'}</b></div></div>
+      </div>
+      ${unconf && !closed ? '<p class="hint" style="margin-top:8px">فيه تقارير لسه متعتمدتش. الأفضل تتراجع قبل الإقفال، لكن الإقفال مش هيمنعك.</p>' : ''}
+    </div>
+    <div class="card">
+      <h2><span class="n">١</span> كشوف المقاولين</h2>
+      ${sts.length ? sts.map(st => `<div class="rep" data-stm="${esc(st.name)}"><div class="seq">${st.rows.length}</div><div class="body"><div class="t">${esc(st.name)}</div>
+        <div class="m">عمل ${fmt(st.work)} س · خصم ${fmt(st.discH)} س / ${fmt(Math.round(st.discCash))} ج · <b>${fmt(Math.round(st.net))} ج</b>${st.unpriced ? ` · <span style="color:#b42318">⚠ ${st.unpriced} بدون سعر</span>` : ''}</div></div></div>`).join('') : '<div class="empty">مفيش تقارير في الشهر ده.</div>'}
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button class="btn gold small" id="clAll" ${sts.length ? '' : 'disabled'}>تحميل PDF للحسابات</button>
+        <button class="btn small" id="clOps" ${live.length ? '' : 'disabled'}>PDF التشغيل (بدون أسعار)</button>
+        <button class="btn small" id="clCsv" ${sts.length ? '' : 'disabled'}>إكسيل</button>
+      </div>
+      <p class="hint" style="margin-top:8px">لكل مقاول: ساعات تشغيل معداته، المبلغ النقدي المستحق، والخصم (ساعات ونقدي). التقارير الملغية مش محسوبة.</p>
+    </div>
+    <div class="card">
+      <h2><span class="n">٢</span> ${closed ? 'الشهر في الأرشيف' : 'إقفال الشهر'}</h2>
+      <p class="hint" style="margin:-4px 0 10px">${closed ? 'التقارير مخفية من قوايم الموظفين والتشغيل والحسابات. البيانات محفوظة هنا للحسابات والمسؤولين.' : 'الإقفال بيخفي تقارير الشهر من قوايم الموظفين والتشغيل والحسابات، والبيانات بتفضل محفوظة للحسابات والمسؤولين. نزّل PDF الحسابات واتأكد إن التشغيل نزّل نسخته (تبويب «تقرير الشهر») قبل الإقفال.'}</p>
+      ${closed ? '' : '<button class="btn gold" id="clClose" style="width:100%">إقفال الشهر وأرشفته</button>'}
+      ${closed && isAdm ? `<button class="btn ghost" id="clReopen" style="width:100%;margin-bottom:8px">إعادة فتح الشهر (مسؤول)</button>
+        <div class="field" style="margin:8px 0"><label>حذف نهائي: اكتب كلمة «حذف»</label><input id="clWord" autocomplete="off"></div>
+        <button class="btn danger" id="clPurge" style="width:100%">حذف الشهر نهائيًا (مفيش رجوع)</button>
+        <p class="hint" style="margin-top:6px">خد نسخة مشفرة من «الخزنة» قبل الحذف.</p>` : ''}
+      ${closed && isAdm && api.mode === 'server' ? '<a class="btn small" style="display:block;margin-top:8px;text-align:center" href="/api/archive-file?month=' + m + '">تحميل الأرشيف المشفر (شبكة أمان)</a>' : ''}
+    </div>`;
+  $('#clMonth').onchange = (e) => { S.closeMonth = e.target.value; renderClose(); };
+  $$('[data-stm]').forEach(n => n.onclick = () => renderStatements(m, n.dataset.stm));
+  if ($('#clOps')) $('#clOps').onclick = () => renderOpsMonth(m, true);
+  if ($('#clAll')) $('#clAll').onclick = () => renderStatements(m);
+  if ($('#clCsv')) $('#clCsv').onclick = () => { download(`contractor-statements-${m}.csv`, statementsCSV(sts, m), 'text/csv;charset=utf-8'); toast('نزل ملف الإكسيل'); };
+  if ($('#clClose')) $('#clClose').onclick = () => {
+    modal(`<h3>إقفال ${monthLabel(m)}؟</h3><p>التقارير (${live.length}) هتختفي من قوايم الموظفين والتشغيل والحسابات. البيانات محفوظة وتقدر ترجعها من المسؤول.</p>
+      <div class="acts"><button class="btn small gold" id="clYes">أيوه، اقفل</button><button class="btn small ghost" onclick="__closeModal()">لأ</button></div>`);
+    $('#clYes').onclick = async () => { try { await api.closeMonth(m); closeModal(); toast('اتقفل الشهر واتأرشف'); renderClose(); } catch (e) { toast(e.message || 'مشكلة'); } };
+  };
+  if ($('#clReopen')) $('#clReopen').onclick = async () => { try { await api.reopenMonth(m); toast('اتفتح الشهر'); renderClose(); } catch (e) { toast(e.message); } };
+  if ($('#clPurge')) $('#clPurge').onclick = async () => { try { const n = await api.purgeMonth(m, ($('#clWord').value || '').trim()); toast(`اتحذف ${n} تقرير نهائيًا`); renderClose(); } catch (e) { toast(e.message || 'مشكلة'); } };
+}
+
+/* ================= branding (logo + Arabic/English name) ================= */
+const BR_DEFAULT = { nameAr: 'سيسكو ترانس', nameEn: 'SESCO Trans', logo: 'logo.png', about: 'تأسست «سيسكو ترانس للخدمات اللوجستية المتطورة» (شركة مساهمة مصرية) عام 1964 بفرعها الأول في الإسكندرية.\nتقدّم خدمات متكاملة: شحن وتفريغ السفن، نقل البضائع، التخليص الجمركي، والتخزين.\nمجموعة سيسكو يعمل بها أكثر من 2000 متخصص وتمتد لأكثر من 70 دولة.' };
+let BR = { ...BR_DEFAULT };
+function loadBrandingLocal() { try { return { ...BR_DEFAULT, ...JSON.parse(localStorage.getItem('eq_brand') || '{}') }; } catch (e) { return { ...BR_DEFAULT }; } }
+async function loadBranding() {
+  try { const r = await fetch('/api/branding'); if (r.ok && (r.headers.get('content-type') || '').includes('json')) { BR = { ...BR_DEFAULT, ...(await r.json()) }; applyBranding(); return; } } catch (e) {}
+  BR = loadBrandingLocal(); applyBranding();
+}
+function logoImg(cls) { return BR.logo ? `<img class="${cls || 'brlogo'}" src="${BR.logo}" alt="">` : ''; }
+function applyBranding() {
+  const mark = document.querySelector('.mark');
+  if (mark) { if (!mark.dataset.svg) mark.dataset.svg = mark.innerHTML; mark.innerHTML = BR.logo ? `<img src="${BR.logo}" alt="">` : mark.dataset.svg; mark.classList.toggle('hasimg', !!BR.logo); }
+  const h1 = document.querySelector('.titles h1'); if (h1) h1.textContent = BR.nameAr || BR_DEFAULT.nameAr;
+  const sub = document.querySelector('.titles .sub'); if (sub) sub.textContent = BR.nameEn || 'تقرير المعدات';
+  document.title = `${BR.nameAr || ''} · تقرير المعدات`;
+}
+function brandBlock() {
+  return `<div class="brandblock">${BR.logo ? `<img src="${BR.logo}" alt="">` : '<div class="brandmark">⚙</div>'}<div class="bn-ar">${esc(BR.nameAr)}</div><div class="bn-en" dir="ltr">${esc(BR.nameEn)}</div>${BR.about ? `<div class="bn-about">${esc(BR.about).replace(/\n/g, '<br>')}</div>` : ''}</div>`;
+}
+function printBrand() {
+  return `<div class="pbrand">${logoImg('plogo')}<div><div class="pn-ar">${esc(BR.nameAr)}</div><div class="pn-en" dir="ltr">${esc(BR.nameEn)}</div>${BR.about ? `<div class="pn-about">${esc(BR.about).replace(/\n/g, '<br>')}</div>` : ''}</div></div>`;
+}
+function brandingCard() {
+  return `<div class="card">
+    <h2><span class="n">ه</span> هوية الشركة</h2>
+    <p class="hint" style="margin:-4px 0 10px">الشعار والاسم بيظهروا في شاشة الدخول والشريط العلوي وكل الكشوف والتقارير المطبوعة.</p>
+    <div class="grid one">
+      <div class="field"><label>اسم الشركة بالعربي</label><input id="brAr" value="${esc(BR.nameAr)}"></div>
+      <div class="field"><label>Company name (English)</label><input id="brEn" dir="ltr" value="${esc(BR.nameEn)}"></div>
+      <div class="field"><label>نبذة عن الشركة (٣ أسطر)</label><textarea id="brAbout" rows="4">${esc(BR.about || '')}</textarea></div>
+      <div class="field"><label>الشعار (PNG أو JPG)</label><div style="display:flex;gap:10px;align-items:center"><div class="logoprev" id="brPrev">${BR.logo ? `<img src="${BR.logo}" alt="">` : '—'}</div><input id="brFile" type="file" accept="image/png,image/jpeg"></div></div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn gold small" id="brSave">حفظ الهوية</button><button class="btn ghost small" id="brClear">شيل الشعار</button><button class="btn ghost small" id="brReset">رجوع للأصلي</button></div>
+  </div>`;
+}
+function bindBranding() {
+  let logo = BR.logo;
+  $('#brFile').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => { const k = Math.min(1, 320 / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); logo = c.toDataURL('image/png'); $('#brPrev').innerHTML = `<img src="${logo}" alt="">`; URL.revokeObjectURL(url); };
+    img.onerror = () => toast('الملف مش صورة صالحة'); img.src = url;
+  };
+  $('#brClear').onclick = () => { logo = ''; $('#brPrev').textContent = '—'; };
+  $('#brReset') && ($('#brReset').onclick = () => { $('#brAr').value = BR_DEFAULT.nameAr; $('#brEn').value = BR_DEFAULT.nameEn; $('#brAbout').value = BR_DEFAULT.about; logo = BR_DEFAULT.logo; $('#brPrev').innerHTML = `<img src="${logo}" alt="">`; });
+  $('#brSave').onclick = async () => {
+    const v = { nameAr: $('#brAr').value.trim() || BR_DEFAULT.nameAr, nameEn: $('#brEn').value.trim() || BR_DEFAULT.nameEn, about: $('#brAbout').value.trim(), logo };
+    try {
+      if (api.mode === 'server') await api.call('PUT', '/api/branding', v); else localStorage.setItem('eq_brand', JSON.stringify(v));
+      BR = v; applyBranding(); toast('اتحفظت هوية الشركة');
+    } catch (e) { toast(e.message || 'مشكلة'); }
+  };
+}
+
+/* ================= admin ================= */
+const ADMIN_USERS = ['codex2', 'codex3', 'codex4', 'codex5'];
+
+async function adminRecords() {
+  let list = [];
+  try { list = await api.listAdmins(); } catch (e) { console.warn(e); }
+  return ADMIN_USERS.map(u => {
+    const r = list.find(a => a.username === u) || {};
+    return { username: u, name: r.name || '', hash: r.hash || '', salt: r.salt || '' };
+  });
+}
+
+async function renderAdminLogin() {
+  const recs = await adminRecords();
+  const claimed = recs.filter(r => r.hash).length;
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">م</span> دخول المسؤولين</h2>
+      <p class="hint" style="margin:-4px 0 12px">أربع حسابات مسؤول بس: ${ADMIN_USERS.join(' · ')}. كل واحد بيدخل بحسابه ويحدد كلمة السر بتاعته أول مرة.</p>
+      <div class="roles">
+        ${recs.map(r => `<button class="role" data-adm="${esc(r.username)}">
+          <span class="ic">${r.hash ? '✓' : '+'}</span>
+          <span class="tx"><b>${esc(r.username)}</b><span>${r.hash ? esc(r.name || 'مقفول') : 'لسه مفتوح — حدد كلمة السر'}</span></span>
+        </button>`).join('')}
+      </div>
+      <p class="hint" style="margin-top:10px">${claimed} من ٤ مقفولين</p>
+      <button class="btn ghost" id="adBack" style="margin-top:8px">رجوع</button>
+    </div>`;
+  $('#adBack').onclick = () => { S.role = ''; localStorage.removeItem('eq_role'); render(); };
+  $$('[data-adm]').forEach(b => { b.onclick = () => renderAdminAuth(b.dataset.adm); });
+}
+
+async function renderAdminAuth(username) {
+  const recs = await adminRecords();
+  const rec = recs.find(r => r.username === username) || { username, hash: '', salt: '' };
+  const fresh = !rec.hash;
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">${fresh ? '+' : 'م'}</span> ${esc(username)}</h2>
+      <p class="hint" style="margin:-4px 0 12px">${fresh
+        ? 'الحساب ده لسه مفتوح. أول مرة تدخل عليه، حدد اسمك وكلمة السر بتاعتك — محدش تاني يعرفها.'
+        : 'اكتب كلمة السر بتاعتك.'}</p>
+      ${fresh ? `<div class="field" style="margin-bottom:8px"><label>اسمك</label><input id="adName" placeholder="اسمك"></div>` : ''}
+      <div class="field" style="margin-bottom:8px"><label>كلمة السر</label><input id="adPass" type="password" autocomplete="${fresh ? 'new-password' : 'current-password'}" placeholder="••••••"></div>
+      ${fresh ? `<div class="field" style="margin-bottom:8px"><label>تأكيد كلمة السر</label><input id="adPass2" type="password" autocomplete="new-password" placeholder="••••••"></div>` : ''}
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button class="btn gold" id="adGo">${fresh ? 'تثبيت كلمة السر والدخول' : 'دخول'}</button>
+        <button class="btn ghost" id="adBack">رجوع</button>
+      </div>
+      ${fresh ? '<p class="hint" style="margin-top:10px">لو مش أنت صاحب الحساب، ارجع واختار حسابك.</p>' : ''}
+    </div>`;
+  $('#adBack').onclick = () => renderAdminLogin();
+  $('#adGo').onclick = async () => {
+    const pass = $('#adPass').value || '';
+    if (pass.length < 6) { toast('كلمة السر ٦ حروف على الأقل'); return; }
+    if (fresh) {
+      const pass2 = $('#adPass2').value || '';
+      if (pass !== pass2) { toast('كلمتين السر مش زي بعض'); return; }
+      const nm = ($('#adName').value || '').trim() || username;
+      const salt = makeSalt();
+      await api.saveAdmin(username, { name: nm, salt, hash: await sha256(salt + pass), claimedAt: new Date().toISOString() });
+      setAdminSession({ username, name: nm });
+      toast('اتقفل الحساب بكلمة السر بتاعتك');
+    } else {
+      if (await sha256(rec.salt + pass) !== rec.hash) { toast('كلمة السر غلط'); return; }
+      setAdminSession({ username, name: rec.name || username });
+      toast('أهلاً ' + (rec.name || username));
+    }
+    const sess = adminSession();
+    S.me = { name: (sess && sess.name) || username, phone: '', contractor: '' };
+    localStorage.setItem('eq_me', JSON.stringify(S.me));
+    S.role = 'admin';
+    localStorage.setItem('eq_role', 'admin');
+    S.tab = 'admin';
+    render();
+  };
+}
+
+async function renderAdminPanel() {
+  const sess = adminSession();
+  if (!sess) { renderAdminLogin(); return; }
+  const recs = await adminRecords();
+  view.innerHTML = `
+    ${brandingCard()}
+    <div class="card">
+      <h2><span class="n">٤</span> حسابات المسؤولين (${recs.filter(r => r.hash).length}/4)</h2>
+      <p class="hint" style="margin:-4px 0 10px">دول بس اللي يقدروا يعدلوا إعدادات النظام ويصلحوا بيانات أي حد ويراقبوا تقارير كل الأقسام. الأسعار بيديرها الحسابات ومعاهم المسؤولين.</p>
+      ${recs.map(r => `<div class="rep" style="cursor:default">
+        <div class="seq">${r.hash ? '✓' : '+'}</div>
+        <div class="body"><div class="t">${esc(r.username)}</div><div class="m">${r.hash ? esc(r.name || '—') : 'لسه مفتوح'}</div></div>
+      </div>`).join('')}
+    </div>
+    ${api.mode === 'server' ? `<div class="card">
+      <h2><span class="n">!</span> مسح البيانات التجريبية</h2>
+      <p class="hint" style="margin:-4px 0 10px">قبل التشغيل الحقيقي: بيمسح كل التقارير والأسعار وعداد الترقيم، والحسابات بتفضل. مفيش رجوع، اعمل نسخة من «الخزنة» الأول لو محتاجها.</p>
+      <div class="field" style="margin-bottom:8px"><label>اكتب كلمة: مسح</label><input id="rsWord" autocomplete="off"></div>
+      <button class="btn danger" id="rsGo" style="width:100%">مسح كل البيانات</button>
+    </div>` : ''}
+    <div class="card">
+      <h2><span class="n">إ</span> إعدادات النظام</h2>
+      <p class="hint" style="margin:-4px 0 10px">أنواع المعدات وأسعار الساعة من تاب «الأسعار». البيانات تتصدّر وتترجع من تاب «التقارير».</p>
+      <button class="btn ghost small" id="goPrices">فتح المعدات</button>
+    </div>
+    <div class="card">
+      <p class="hint" style="margin:0 0 10px">داخل باسم ${esc(sess.name || sess.username)} (${esc(sess.username)})</p>
+      <button class="btn ghost small" id="adOut">خروج من حساب المسؤول</button>
+    </div>`;
+  bindBranding();
+  $('#goPrices').onclick = () => { S.tab = 'equip'; render(); };
+  if ($('#rsGo')) $('#rsGo').onclick = async () => {
+    try { await api.call('POST', '/api/reset', { confirm: ($('#rsWord').value || '').trim() }); await api.refresh(); toast('اتمسحت كل البيانات'); renderAdminPanel(); }
+    catch (e) { toast(e.message || 'مشكلة'); }
+  };
+  $('#adOut').onclick = () => {
+    setAdminSession(null);
+    S.role = ''; localStorage.removeItem('eq_role');
+    S.tab = 'new';
+    render();
+  };
+}
+
+/* ================= router ================= */
+function render() {
+  if (api.mode === 'server' && !S.srv) { renderServerLogin(false); renderChrome(); return; }
+  if (!S.role || !S.me.name) { renderEntry(); renderChrome(); return; }
+  renderChrome(); updateBadges();
+  if (S.role === 'admin' && !adminSession()) { renderAdminLogin(); return; }
+  if (S.tab === 'new') renderForm();
+  else if (S.tab === 'list') renderList();
+  else if (S.tab === 'rejected') { if (S.role === 'employee') renderRejected(); else renderList(); }
+  else if (S.tab === 'prices' || S.tab === 'equip') renderEquip();
+  else if (S.tab === 'health') renderHealth(false);
+  else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
+  else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
+  else if (S.tab === 'vault') renderVault();
+  else if (S.tab === 'admin') { if (adminSession()) renderAdminPanel(); else renderAdminLogin(); }
+}
+
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('.tab');
+  if (!b || b.hidden) return;
+  S.tab = b.dataset.tab;
+  if (S.tab === 'equip') S.eqView = null;
+  render();
+});
+view.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-role]');
+  if (!b) return;
+  S.role = b.dataset.role;
+  localStorage.setItem('eq_role', S.role);
+  S.draft = newDraft();
+  if (S.role === 'admin') S.tab = 'admin';
+  render();
+});
+
+view.addEventListener('change', (e) => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (S.tab === 'new' && S.draft && k && /^c\.\d+\.name$/.test(k)) { const y = window.scrollY; render(); window.scrollTo(0, y); }
+});
+view.addEventListener('input', (e) => {
+  if (S.tab === 'new' && S.draft) {
+    onFormInput(e);
+    const rows = S.draft.contractors.flatMap(c => c.rows);
+    let w = 0, h = 0;
+    rows.forEach(r => { const c = rowCalc(r); w += c.work; h += c.wait; });
+    const sum = $('#sumTxt');
+    if (sum) sum.textContent = `${fmt(w)} · ${fmt(h)}`;
+  }
+});
+
+/* ================= boot ================= */
+(async function boot() {
+  await loadBranding();
+  render();
+  await api.init();
+  paintConn();
+  render();
+})();
