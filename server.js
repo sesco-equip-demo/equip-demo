@@ -45,6 +45,16 @@ for (const [u, role] of SEED) {
     firstRun.push([u, role, code]);
   }
 }
+/* حسابات الديمو بإيميل وكلمة سر ثابتة من متغير بيئة (DEMO_ACCOUNTS=email,username,password;...) عشان تفضل شغالة بعد أي إعادة تشغيل */
+const EMAIL_ALIAS = new Map();
+for (const ent of (process.env.DEMO_ACCOUNTS || '').split(';').filter(Boolean)) {
+  const [email, uname, pw] = ent.split(',');
+  if (!email || !uname || !pw) continue;
+  EMAIL_ALIAS.set(email.trim().toLowerCase(), uname.trim());
+  const salt = newSalt();
+  db.prepare('UPDATE users SET salt=?, hash=?, setup_hash=NULL, setup_salt=NULL WHERE username=?').run(salt, hashPw(salt, pw), uname.trim());
+  const i = firstRun.findIndex(x => x[0] === uname.trim()); if (i >= 0) firstRun.splice(i, 1);
+}
 if (firstRun.length) {
   const f = path.join(DATA_DIR, 'SETUP-CODES.txt');
   fs.writeFileSync(f, 'أكواد الإعداد (لمرة واحدة). كل مستخدم يدخل بالكود ده أول مرة ويحدد كلمة السر بتاعته.\nاحذف الملف ده بعد ما كل واحد يحدد كلمته.\n\n' + firstRun.map(([u, r, c]) => `${u} (${r}): ${c}`).join('\n') + '\n', { mode: 0o600 });
@@ -105,7 +115,8 @@ async function api(req, res, url) {
 
   if (p === '/api/login' && m === 'POST') {
     const b = await readBody(req);
-    const u = String(b.username || '').trim().toLowerCase();
+    const u0 = String(b.username || '').trim().toLowerCase();
+    const u = EMAIL_ALIAS.get(u0) || u0;
     const key = u + '|' + req.socket.remoteAddress;
     if (throttled(key)) return json(res, 429, { error: 'محاولات كتير، جرب بعد شوية' });
     const row = db.prepare('SELECT * FROM users WHERE username=?').get(u);
