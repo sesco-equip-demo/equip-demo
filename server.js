@@ -63,7 +63,7 @@ try { db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER DEFAULT 0'); } catc
 /* تثبيت جديد: حساب مسؤول واحد بكود إعداد. الباقي المسؤول بيضيفه من شاشة «المستخدمين». */
 const HAS_DEMO_ACCOUNTS = !!process.env.DEMO_ACCOUNTS;
 const SEED = HAS_DEMO_ACCOUNTS ? [] : [['codex2', 'admin']];
-const ROLES = ['admin', 'employee', 'ops', 'accounting'];
+const ROLES = ['admin', 'employee', 'ops', 'supervisor', 'accounting'];
 const hashPw = (salt, pw) => crypto.scryptSync(pw, salt, 32).toString('hex');
 const newSalt = () => crypto.randomBytes(12).toString('hex');
 const newCode = (u) => process.env.SETUP_SEED
@@ -292,7 +292,7 @@ async function api(req, res, url) {
     let allowed = false, newStatus = b.status || row.status, extra = {};
     const oldBody = JSON.parse(row.body);
     if (role === 'admin') allowed = true;
-    else if (role === 'ops') {
+    else if (role === 'ops' || role === 'supervisor') {
       if (row.status === 'submitted' && b.status === 'confirmed' && onlyKeys('status')) allowed = true;
       if (row.status === 'submitted' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
         if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); }
