@@ -1519,7 +1519,7 @@ function brandBlock() {
   return `<div class="brandblock">${BR.logo ? `<img src="${BR.logo}" alt="">` : '<div class="brandmark">⚙</div>'}<div class="bn-ar">${esc(BR.nameAr)}</div><div class="bn-en" dir="ltr">${esc(BR.nameEn)}</div>${BR.about ? `<div class="bn-about">${esc(BR.about).replace(/\n/g, '<br>')}</div>` : ''}</div>`;
 }
 function printBrand() {
-  return `<div class="pbrand">${logoImg('plogo')}<div><div class="pn-ar">${esc(BR.nameAr)}</div><div class="pn-en" dir="ltr">${esc(BR.nameEn)}</div>${BR.about ? `<div class="pn-about">${esc(BR.about).replace(/\n/g, '<br>')}</div>` : ''}</div></div>`;
+  return `<div class="pbrand">${logoImg('plogo')}<div><div class="pn-ar">${esc(BR.nameAr)}</div><div class="pn-en" dir="ltr">${esc(BR.nameEn)}</div></div></div>`;
 }
 function brandingCard() {
   return `<div class="card">
