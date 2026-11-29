@@ -28,10 +28,11 @@ CREATE TABLE IF NOT EXISTS errors(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, 
 `);
 
 /* ---------- الحسابات: واحد لكل دور + أربع مسؤولين ثابتين ---------- */
-const SEED = [
-  ['codex2', 'admin'], ['codex3', 'admin'], ['codex4', 'admin'], ['codex5', 'admin'],
-  ['employee', 'employee'], ['ops', 'ops'], ['accounting', 'accounting'], ['contractor', 'contractor']
-];
+try { db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER DEFAULT 0'); } catch (e) { /* العمود موجود */ }
+/* تثبيت جديد: حساب مسؤول واحد بكود إعداد. الباقي المسؤول بيضيفه من شاشة «المستخدمين». */
+const HAS_DEMO_ACCOUNTS = !!process.env.DEMO_ACCOUNTS;
+const SEED = HAS_DEMO_ACCOUNTS ? [] : [['codex2', 'admin']];
+const ROLES = ['admin', 'employee', 'ops', 'accounting'];
 const hashPw = (salt, pw) => crypto.scryptSync(pw, salt, 32).toString('hex');
 const newSalt = () => crypto.randomBytes(12).toString('hex');
 const newCode = (u) => process.env.SETUP_SEED
@@ -45,15 +46,12 @@ for (const [u, role] of SEED) {
     firstRun.push([u, role, code]);
   }
 }
-/* حسابات الديمو بإيميل وكلمة سر ثابتة من متغير بيئة (DEMO_ACCOUNTS=email,username,password;...) عشان تفضل شغالة بعد أي إعادة تشغيل */
-const EMAIL_ALIAS = new Map();
+/* حسابات الديمو بإيميل وكلمة سر ثابتة من متغير بيئة: DEMO_ACCOUNTS=email,role,password;... (بتتعمل من جديد مع كل تشغيل) */
 for (const ent of (process.env.DEMO_ACCOUNTS || '').split(';').filter(Boolean)) {
-  const [email, uname, pw] = ent.split(',');
-  if (!email || !uname || !pw) continue;
-  EMAIL_ALIAS.set(email.trim().toLowerCase(), uname.trim());
+  const [email, role, pw] = ent.split(',').map(x => x.trim());
+  if (!email || !ROLES.includes(role) || !pw) continue;
   const salt = newSalt();
-  db.prepare('UPDATE users SET salt=?, hash=?, setup_hash=NULL, setup_salt=NULL WHERE username=?').run(salt, hashPw(salt, pw), uname.trim());
-  const i = firstRun.findIndex(x => x[0] === uname.trim()); if (i >= 0) firstRun.splice(i, 1);
+  db.prepare('INSERT INTO users(username,role,name,salt,hash) VALUES(?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET role=excluded.role, salt=excluded.salt, hash=excluded.hash, setup_hash=NULL, setup_salt=NULL, disabled=0').run(email.toLowerCase(), role, email.split('@')[0], salt, hashPw(salt, pw));
 }
 if (firstRun.length) {
   const f = path.join(DATA_DIR, 'SETUP-CODES.txt');
@@ -115,12 +113,12 @@ async function api(req, res, url) {
 
   if (p === '/api/login' && m === 'POST') {
     const b = await readBody(req);
-    const u0 = String(b.username || '').trim().toLowerCase();
-    const u = EMAIL_ALIAS.get(u0) || u0;
+    const u = String(b.username || '').trim().toLowerCase();
     const key = u + '|' + req.socket.remoteAddress;
     if (throttled(key)) return json(res, 429, { error: 'محاولات كتير، جرب بعد شوية' });
     const row = db.prepare('SELECT * FROM users WHERE username=?').get(u);
     let ok = false;
+    if (row && row.disabled) return json(res, 403, { error: 'الحساب ده متوقف، كلم المسؤول' });
     if (row) {
       if (row.hash) ok = hashPw(row.salt, String(b.password || '')) === row.hash;
       else if (b.setupCode) {
@@ -331,8 +329,72 @@ async function api(req, res, url) {
     if (m === 'DELETE') { db.prepare('DELETE FROM prices WHERE type=?').run(t); audit(ses.username, 'price.del', t); pushEvent('prices'); return json(res, 200, { ok: true }); }
   }
 
+  if (p.startsWith('/api/users') && role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
   if (role === 'admin') {
-    if (p === '/api/users' && m === 'GET') return json(res, 200, db.prepare('SELECT username, role, name, hash IS NOT NULL AS claimed FROM users').all().map(u => ({ ...u, claimed: !!u.claimed })));
+    if (p === '/api/users' && m === 'GET') return json(res, 200, db.prepare('SELECT username, role, name, disabled, hash IS NOT NULL AS claimed FROM users ORDER BY role, username').all().map(u => ({ ...u, claimed: !!u.claimed, disabled: !!u.disabled })));
+    if (p === '/api/users' && m === 'POST') {
+      const b = await readBody(req);
+      const u = String(b.email || '').trim().toLowerCase(), r = String(b.role || '');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(u)) return json(res, 400, { error: 'اكتب إيميل صحيح' });
+      if (!ROLES.includes(r)) return json(res, 400, { error: 'الدور مش صحيح' });
+      if (db.prepare('SELECT 1 FROM users WHERE username=?').get(u)) return json(res, 409, { error: 'الإيميل ده موجود' });
+      if (r === 'admin' && db.prepare("SELECT COUNT(*) c FROM users WHERE role='admin'").get().c >= 4) return json(res, 400, { error: 'الحد الأقصى ٤ مسؤولين' });
+      const name = String(b.name || u.split('@')[0]).slice(0, 60), salt = newSalt();
+      const pw = String(b.password || '');
+      if (pw) {
+        if (pw.length < 8) return json(res, 400, { error: 'كلمة السر ٨ حروف على الأقل' });
+        db.prepare('INSERT INTO users(username,role,name,salt,hash) VALUES(?,?,?,?,?)').run(u, r, name, salt, hashPw(salt, pw));
+        audit(ses.username, 'user.add', u + ' ' + r); return json(res, 200, { ok: true });
+      }
+      const code = crypto.randomBytes(5).toString('hex').toUpperCase();
+      db.prepare('INSERT INTO users(username,role,name,setup_salt,setup_hash) VALUES(?,?,?,?,?)').run(u, r, name, salt, hashPw(salt, code));
+      audit(ses.username, 'user.add', u + ' ' + r + ' (setup code)'); return json(res, 200, { ok: true, setupCode: code });
+    }
+    if ((mm = p.match(/^\/api\/users\/(.+)$/))) {
+      const u = decodeURIComponent(mm[1]).toLowerCase();
+      const row = db.prepare('SELECT * FROM users WHERE username=?').get(u);
+      if (!row) return json(res, 404, { error: 'مفيش مستخدم بالاسم ده' });
+      const otherAdmins = db.prepare("SELECT COUNT(*) c FROM users WHERE role='admin' AND disabled=0 AND username<>?").get(u).c;
+      if (m === 'DELETE') {
+        if (u === ses.username) return json(res, 400, { error: 'مينفعش تمسح حسابك' });
+        if (row.role === 'admin' && !row.disabled && otherAdmins < 1) return json(res, 400, { error: 'لازم يفضل مسؤول واحد على الأقل' });
+        db.prepare('DELETE FROM sessions WHERE username=?').run(u); db.prepare('DELETE FROM users WHERE username=?').run(u);
+        audit(ses.username, 'user.del', u); return json(res, 200, { ok: true });
+      }
+      if (m === 'PATCH') {
+        const b = await readBody(req); let out = { ok: true };
+        if (b.role !== undefined) {
+          if (!ROLES.includes(b.role)) return json(res, 400, { error: 'الدور مش صحيح' });
+          if (b.role !== row.role) {
+            if (u === ses.username) return json(res, 400, { error: 'مينفعش تغير دور حسابك' });
+            if (b.role === 'admin' && db.prepare("SELECT COUNT(*) c FROM users WHERE role='admin'").get().c >= 4) return json(res, 400, { error: 'الحد الأقصى ٤ مسؤولين' });
+            db.prepare('UPDATE users SET role=? WHERE username=?').run(b.role, u); db.prepare('DELETE FROM sessions WHERE username=?').run(u);
+            audit(ses.username, 'user.role', u + ' ' + b.role);
+          }
+        }
+        if (b.name !== undefined) db.prepare('UPDATE users SET name=? WHERE username=?').run(String(b.name).slice(0, 60), u);
+        if (b.disabled !== undefined) {
+          if (b.disabled && u === ses.username) return json(res, 400, { error: 'مينفعش توقف حسابك' });
+          if (b.disabled && row.role === 'admin' && otherAdmins < 1) return json(res, 400, { error: 'لازم يفضل مسؤول واحد على الأقل' });
+          db.prepare('UPDATE users SET disabled=? WHERE username=?').run(b.disabled ? 1 : 0, u);
+          if (b.disabled) db.prepare('DELETE FROM sessions WHERE username=?').run(u);
+          audit(ses.username, b.disabled ? 'user.disable' : 'user.enable', u);
+        }
+        if (b.password !== undefined) {
+          const pw = String(b.password);
+          if (pw.length < 8) return json(res, 400, { error: 'كلمة السر ٨ حروف على الأقل' });
+          const salt = newSalt();
+          db.prepare('UPDATE users SET salt=?, hash=?, setup_hash=NULL, setup_salt=NULL WHERE username=?').run(salt, hashPw(salt, pw), u);
+          db.prepare('DELETE FROM sessions WHERE username=?').run(u); audit(ses.username, 'user.pw', u);
+        }
+        if (b.resetCode) {
+          const code = crypto.randomBytes(5).toString('hex').toUpperCase(), salt = newSalt();
+          db.prepare('UPDATE users SET salt=NULL, hash=NULL, setup_salt=?, setup_hash=? WHERE username=?').run(salt, hashPw(salt, code), u);
+          db.prepare('DELETE FROM sessions WHERE username=?').run(u); audit(ses.username, 'user.resetcode', u); out.setupCode = code;
+        }
+        return json(res, 200, out);
+      }
+    }
     if (p === '/api/reset' && m === 'POST') {
       const b = await readBody(req);
       if (b.confirm !== 'مسح') return json(res, 400, { error: 'اكتب كلمة التأكيد' });
