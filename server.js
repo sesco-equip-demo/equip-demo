@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -12,6 +13,36 @@ const PUBLIC = path.join(__dir, '..', 'public');
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dir, '..', 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
+
+/* ---------- حفظ دائم اختياري على Postgres (Neon المجاني) ----------
+   لو DATABASE_URL موجود: عند التشغيل بنرجّع آخر نسخة من البيانات، وبعد أي تعديل بنحفظ نسخة جديدة (بعد ثانية ونص).
+   ده بيخلي المستخدمين والتقارير تفضل بعد النوم وإعادة التشغيل على الاستضافات اللي بتمسح الملفات (زي Render المجاني).
+   لو مش موجود (سيرفر الشركة / Oracle): البيانات على القرص في DATA_DIR زي ما هي، والنسخ الاحتياطي من إعدادات السيرفر.
+   بدون أي مكتبات: بنكلم Neon بـ HTTP. */
+const PG_URL = process.env.DATABASE_URL || '';
+const PG_HOST = PG_URL ? new URL(PG_URL).host : '';
+async function pgq(query, params = []) {
+  const r = await fetch(`https://${PG_HOST}/sql`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Neon-Connection-String': PG_URL }, body: JSON.stringify({ query, params }) });
+  if (!r.ok) throw new Error('pg ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  return r.json();
+}
+const walkFiles = (dir, base = '') => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walkFiles(path.join(dir, e.name), base + e.name + '/') : [base + e.name]);
+if (PG_URL) {
+  let ok = false;
+  for (let i = 1; i <= 6 && !ok; i++) {
+    try {
+      await pgq('CREATE TABLE IF NOT EXISTS app_snapshot(id INT PRIMARY KEY, data TEXT NOT NULL, updated_at TIMESTAMPTZ DEFAULT now())');
+      const r = await pgq('SELECT data FROM app_snapshot WHERE id=1');
+      if (r.rows.length) {
+        const snap = JSON.parse(zlib.gunzipSync(Buffer.from(r.rows[0].data, 'base64')).toString('utf8'));
+        for (const [rel, b64] of Object.entries(snap.files)) { const f = path.join(DATA_DIR, rel); if (!f.startsWith(DATA_DIR)) continue; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.from(b64, 'base64')); }
+        console.log('تم استرجاع البيانات من Postgres:', Object.keys(snap.files).length, 'ملف');
+      } else console.log('Postgres فاضي: بداية جديدة');
+      ok = true;
+    } catch (e) { console.error('فشل استرجاع البيانات (محاولة ' + i + '):', e.message); await new Promise(r => setTimeout(r, 3000 * i)); }
+  }
+  if (!ok) { console.error('مش قادر أوصل لقاعدة البيانات: إيقاف عشان منمسحش النسخة المحفوظة'); process.exit(1); }
+}
 const db = new DatabaseSync(path.join(DATA_DIR, 'equipment.db'));
 db.exec(`
 PRAGMA journal_mode=WAL;
@@ -437,6 +468,7 @@ import os from 'node:os';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon' };
 const server = http.createServer(async (req, res) => {
+  res.on('finish', () => { if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') scheduleSave(); });
   try {
     const url = new URL(req.url, 'http://x');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -447,5 +479,21 @@ const server = http.createServer(async (req, res) => {
     fs.createReadStream(f).pipe(res);
   } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: 'server error' }); }
 });
+let saving = false, dirty = false, saveTimer = null;
+async function saveSnap() {
+  if (!PG_URL) return;
+  if (saving) { dirty = true; return; }
+  saving = true;
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    const files = {};
+    for (const rel of walkFiles(DATA_DIR)) { if (/(-wal|-shm)$/.test(rel) || rel === 'SETUP-CODES.txt') continue; files[rel] = fs.readFileSync(path.join(DATA_DIR, rel)).toString('base64'); }
+    const data = zlib.gzipSync(Buffer.from(JSON.stringify({ at: new Date().toISOString(), files }))).toString('base64');
+    await pgq('INSERT INTO app_snapshot(id,data,updated_at) VALUES(1,$1,now()) ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=now()', [data]);
+  } catch (e) { console.error('فشل حفظ النسخة:', e.message); dirty = true; }
+  finally { saving = false; if (dirty) { dirty = false; scheduleSave(); } }
+}
+function scheduleSave() { if (!PG_URL || saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; saveSnap(); }, 1500); }
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { if (saveTimer) clearTimeout(saveTimer); try { await saveSnap(); } catch (e) { /* ignore */ } process.exit(0); });
 server.listen(PORT, () => console.log('جاهز على المنفذ', PORT));
 setInterval(() => { for (const c of clients) c.write(': ping\n\n'); db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now()); }, 25000).unref();
