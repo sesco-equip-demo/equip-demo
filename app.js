@@ -407,7 +407,7 @@ function totalsOf(rep) {
 function newRow() { return { type: '', code: '', start: '', end: '', stop: '', work: '', wait: '', discH: '', discCash: '', note: '' }; }
 function newDraft() {
   return {
-    date: todayISO(), shift: 'day', place: '', client: '', cargo: '',
+    date: todayISO(), shift: 'day', shiftStart: '', shiftEnd: '', place: '', client: '', cargo: '',
     contractors: [{ name: '', rows: [newRow()] }],
     notes: '', supervisor: '',
     employeeName: S.me.name || '', employeePhone: S.me.phone || '', signature: ''
@@ -423,7 +423,11 @@ function setPath(obj, path, val) {
   }
   o[parts[parts.length - 1]] = val;
 }
-const shiftLabel = (s) => s === 'night' ? '٨م – ٨ص' : '٨ص – ٨م';
+const shiftLabel = (r) => {
+  const base = r.shift === 'night' ? 'ليلي' : 'نهاري';
+  if (r.shiftStart || r.shiftEnd) return `${base} (${r.shiftStart || '؟'} – ${r.shiftEnd || '؟'})`;
+  return r.shift === 'night' ? 'ليلي (٨م – ٨ص)' : 'نهاري (٨ص – ٨م)'; /* تقارير قديمة */
+};
 
 /* ================= entry ================= */
 function renderEntry() {
@@ -510,10 +514,12 @@ function renderForm() {
         <div class="field"><label>التاريخ</label><input type="date" data-k="date" value="${esc(d.date)}"></div>
         <div class="field"><label>الوردية</label>
           <div class="seg">
-            <button data-shift="day" class="${d.shift === 'day' ? 'on' : ''}">٨ص – ٨م</button>
-            <button data-shift="night" class="${d.shift === 'night' ? 'on' : ''}">٨م – ٨ص</button>
+            <button data-shift="day" class="${d.shift === 'day' ? 'on' : ''}">نهاري</button>
+            <button data-shift="night" class="${d.shift === 'night' ? 'on' : ''}">ليلي</button>
           </div>
         </div>
+        <div class="field"><label>بداية الوردية (اكتبها بإيدك)</label><input data-k="shiftStart" value="${esc(d.shiftStart || '')}" placeholder="مثال: ٨ ص"></div>
+        <div class="field"><label>نهاية الوردية (اكتبها بإيدك)</label><input data-k="shiftEnd" value="${esc(d.shiftEnd || '')}" placeholder="مثال: ٧ م"></div>
         <div class="field"><label>المكان / اسم الباخرة</label><input data-k="place" value="${esc(d.place)}" placeholder="مثال: رصيف ٤ – الباخرة ..."></div>
         <div class="field"><label>العميل</label><input data-k="client" value="${esc(d.client)}" placeholder="اسم العميل"></div>
         <div class="field"><label>نوع البضاعة</label><input data-k="cargo" value="${esc(d.cargo)}" placeholder="خردة / حبوب / يوريا..."></div>
@@ -697,7 +703,7 @@ async function submitReport() {
   try {
     const seq = d.editingId ? d.editingSeq : await api.nextSeq();
     const rep = {
-      seq, date: d.date, shift: d.shift, place: d.place, client: d.client, cargo: d.cargo,
+      seq, date: d.date, shift: d.shift, shiftStart: (d.shiftStart || '').trim(), shiftEnd: (d.shiftEnd || '').trim(), place: d.place, client: d.client, cargo: d.cargo,
       supervisor: d.supervisor, notes: d.notes,
       employee: { name: d.employeeName, phone: d.employeePhone },
       contractors: d.contractors.map(c => ({ name: c.name, rows: c.rows.map(r => ({ ...r, work: rowCalc(r).work })) })),
@@ -759,7 +765,7 @@ function renderRejected() {
       <p class="hint" style="margin:2px 0 0">دي التقارير اللي التشغيل رجّعها. دي الحالة الوحيدة اللي تقدر تعدّل فيها. عدّل وابعتها تاني وهترجع للتشغيل بانتظار الاعتماد.</p></div>
     ${list.length ? list.map(r => `<div class="rep" data-rep="${r.id}" style="border-inline-start:5px solid #d92d20">
       <div class="seq">#${r.seq}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div>
-      <div class="m">${fmtDate(r.date)} · ${shiftLabel(r.shift)}</div>
+      <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div>
       <div class="m" style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</div></div>${statusBadge('rejected')}</div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير مرفوضة. 👌</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
 }
@@ -841,7 +847,7 @@ function toCSV(list) {
   const rows = [head];
   list.forEach(r => (r.contractors || []).forEach(c => (c.rows || []).forEach(x => {
     const cc = rowCalc(x);
-    const line = [r.seq, r.date, shiftLabel(r.shift), r.place || '', r.client || '', r.cargo || '', c.name || '', eqName(x), x.code || '', x.start || '', x.end || '', num(x.stop), cc.work, cc.wait, num(x.discH), num(x.discCash)];
+    const line = [r.seq, r.date, shiftLabel(r), r.place || '', r.client || '', r.cargo || '', c.name || '', eqName(x), x.code || '', x.start || '', x.end || '', num(x.stop), cc.work, cc.wait, num(x.discH), num(x.discCash)];
     if (money) line.push(cc.rate.work, Math.round(cc.money));
     line.push(x.note || '', (r.notes || '').replace(/\n/g, ' '), r.employee?.name || '', r.employee?.phone || '', r.status === 'confirmed' ? 'معتمد' : r.status === 'canceled' ? 'ملغي' : r.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد');
     rows.push(line);
@@ -858,7 +864,7 @@ function reportCard(r) {
       <div class="seq">#${r.seq}</div>
       <div class="body">
         <div class="t">${esc(contractors || 'بدون مقاول')}</div>
-        <div class="m">${fmtDate(r.date)} · ${shiftLabel(r.shift)} · ${esc(r.employee?.name || '')} · ${equipCount} معدة</div>
+        <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.employee?.name || '')} · ${equipCount} معدة</div>
         <div class="m">ساعات العمل ${fmt(t.work)} · انتظار ${fmt(t.wait)}${seesMoney() ? ` · <b>${fmt(t.money)} ج</b>` : ''}</div>
       </div>
       ${statusBadge(r.status)}
@@ -886,7 +892,7 @@ function openReport(id) {
   }
   actions.push(`<button class="btn small ghost" onclick="__closeModal()">إغلاق</button>`);
   modal(`<h3>تقرير رقم ${r.seq} ${statusBadge(r.status)}</h3>
-    <p class="hint">${fmtDate(r.date)} · ${shiftLabel(r.shift)} · ${esc(r.place || '')} ${r.client ? '· ' + esc(r.client) : ''}</p>
+    <p class="hint">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '')} ${r.client ? '· ' + esc(r.client) : ''}</p>
     ${rowsHTML}
     <p style="margin-top:10px">ساعات العمل: <b>${fmt(t.work)}</b> · الانتظار: <b>${fmt(t.wait)}</b> · الخصم: <b>${fmt(t.discH)} ساعة</b></p>
     ${money}
@@ -905,7 +911,7 @@ function openReport(id) {
   if ($('#mEdit')) $('#mEdit').onclick = () => {
     S.draft = {
       editingId: r.id, editingSeq: r.seq, rejectReason: r.rejectReason || '',
-      date: r.date, shift: r.shift, place: r.place, client: r.client, cargo: r.cargo, supervisor: r.supervisor,
+      date: r.date, shift: r.shift, shiftStart: r.shiftStart || '', shiftEnd: r.shiftEnd || '', place: r.place, client: r.client, cargo: r.cargo, supervisor: r.supervisor,
       contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x })) })),
       notes: r.notes, employeeName: r.employee?.name || '', employeePhone: r.employee?.phone || '', signature: r.signature || ''
     };
@@ -950,7 +956,7 @@ function sheetHTML(rep, copy) {
       <div class="meta">
         <div><b>رقم التقرير:</b> ${rep.seq}</div>
         <div><b>التاريخ:</b> ${fmtDate(rep.date)}</div>
-        <div><b>الوردية:</b> ${shiftLabel(rep.shift)}</div>
+        <div><b>الوردية:</b> ${shiftLabel(rep)}</div>
       </div>
     </div>
     <div class="kv">
