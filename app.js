@@ -149,6 +149,10 @@ const api = {
     this.delPrice = async (t) => { await call('DELETE', '/api/prices/' + encodeURIComponent(t)); await this.refresh(); };
     this.listAdmins = async () => (await call('GET', '/api/users')).filter(u => u.role === 'admin').map(u => ({ username: u.username, name: u.name, hash: u.claimed ? 'x' : '' }));
     this.saveAdmin = async () => { throw new Error('الحسابات بتتدار من السيرفر'); };
+    this.usersList = async () => call('GET', '/api/users');
+    this.userAdd = async (b) => call('POST', '/api/users', b);
+    this.userSet = async (u, b) => call('PATCH', '/api/users/' + encodeURIComponent(u), b);
+    this.userDel = async (u) => call('DELETE', '/api/users/' + encodeURIComponent(u));
     this.closeMonth = async (m) => { await call('POST', '/api/close-month', { month: m }); await this.refresh(); };
     this.reopenMonth = async (m) => { await call('POST', '/api/reopen-month', { month: m }); await this.refresh(); };
     this.purgeMonth = async (m, word) => { const r = await call('POST', '/api/purge-month', { month: m, confirm: word }); await this.refresh(); return r.deleted; };
@@ -1604,9 +1608,93 @@ async function renderAdminAuth(username) {
   };
 }
 
+const ROLE_AR = { admin: 'مسؤول', employee: 'موظف', ops: 'تشغيل', accounting: 'حسابات' };
+async function renderUsersPanel(sess) {
+  let users = []; try { users = await api.usersList(); } catch (e) { toast(e.message || 'مشكلة'); }
+  const admins = users.filter(u => u.role === 'admin').length;
+  view.innerHTML = `
+    ${brandingCard()}
+    <div class="card">
+      <h2><span class="n">+</span> إضافة مستخدم</h2>
+      <p class="hint" style="margin:-4px 0 10px">اكتب الإيميل واختار الدور. لو المستخدم اختار كلمة سر اكتبها، ولو سيبتها فاضية هيظهرلك كود إعداد يدخل بيه أول مرة ويحط كلمته بنفسه. تقدر تضيف أكتر من مستخدم لكل دور. الحد الأقصى للمسؤولين ٤.</p>
+      <div class="field" style="margin-bottom:8px"><label>الإيميل (اسم الدخول)</label><input id="uaEmail" type="text" inputmode="email" autocapitalize="none" placeholder="name@example.com"></div>
+      <div class="field" style="margin-bottom:8px"><label>الاسم</label><input id="uaName" placeholder="اسم الموظف"></div>
+      <div class="field" style="margin-bottom:8px"><label>الدور</label><select id="uaRole"><option value="employee">موظف</option><option value="ops">تشغيل</option><option value="accounting">حسابات</option><option value="admin">مسؤول</option></select></div>
+      <div class="field" style="margin-bottom:10px"><label>كلمة السر (اختياري، ٨ حروف على الأقل)</label><input id="uaPass" type="text" autocomplete="off" placeholder="سيبها فاضية لو هتديله كود إعداد"></div>
+      <button class="btn gold" id="uaGo" style="width:100%">إضافة</button>
+      <div id="uaOut"></div>
+    </div>
+    <div class="card">
+      <h2><span class="n">${users.length}</span> المستخدمين (مسؤولين ${admins}/4)</h2>
+      ${users.map(u => `<div class="rep" style="cursor:default;flex-wrap:wrap" data-u="${esc(u.username)}">
+        <div class="seq">${u.disabled ? '⏸' : (u.claimed ? '✓' : '+')}</div>
+        <div class="body"><div class="t" dir="ltr" style="text-align:right">${esc(u.username)}</div><div class="m">${esc(u.name || '')} · ${ROLE_AR[u.role] || esc(u.role)} · ${u.disabled ? 'متوقف' : (u.claimed ? 'شغال' : 'مستني الدخول الأول بكود الإعداد')}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;width:100%;margin-top:8px">
+          <button class="btn ghost small" data-act="pw">كلمة سر جديدة</button>
+          <button class="btn ghost small" data-act="code">كود إعداد جديد</button>
+          <button class="btn ghost small" data-act="role">تغيير الدور</button>
+          <button class="btn ghost small" data-act="dis">${u.disabled ? 'تفعيل' : 'إيقاف'}</button>
+          <button class="btn ghost small danger" data-act="del">حذف</button>
+        </div>
+        <div class="uaBox" style="width:100%"></div>
+      </div>`).join('')}
+    </div>
+    <div class="card">
+      <h2><span class="n">!</span> مسح البيانات التجريبية</h2>
+      <p class="hint" style="margin:-4px 0 10px">قبل التشغيل الحقيقي: بيمسح كل التقارير والأسعار وعداد الترقيم، والحسابات بتفضل. مفيش رجوع، اعمل نسخة من «الخزنة» الأول لو محتاجها.</p>
+      <div class="field" style="margin-bottom:8px"><label>اكتب كلمة: مسح</label><input id="rsWord" autocomplete="off"></div>
+      <button class="btn danger" id="rsGo" style="width:100%">مسح كل البيانات</button>
+    </div>
+    <div class="card">
+      <p class="hint" style="margin:0 0 10px">داخل باسم ${esc(sess.name || sess.username)} (${esc(sess.username)})</p>
+      <button class="btn ghost small" id="adOut">خروج</button>
+    </div>`;
+  bindBranding();
+  const again = () => renderUsersPanel(sess);
+  const showCode = (box, email, code) => { box.innerHTML = `<div class="hint" style="margin-top:8px;padding:10px;background:#f1f9ff;border-radius:10px">كود الإعداد لـ <b dir="ltr">${esc(email)}</b>: <b dir="ltr" style="font-size:1.2em;letter-spacing:2px">${esc(code)}</b><br>اديه للمستخدم، بيدخل بيه أول مرة ويحط كلمة السر بتاعته. الكود بيظهر مرة واحدة هنا.</div>`; };
+  $('#uaGo').onclick = async () => {
+    try {
+      const r = await api.userAdd({ email: $('#uaEmail').value, name: $('#uaName').value, role: $('#uaRole').value, password: $('#uaPass').value });
+      toast('اتضاف المستخدم');
+      if (r.setupCode) { await again(); showCode($('#uaOut'), '', r.setupCode); $('#uaOut').scrollIntoView(); }
+      else again();
+    } catch (e) { toast(e.message || 'مشكلة'); }
+  };
+  $$('[data-u]').forEach(row => {
+    const u = row.dataset.u, box = row.querySelector('.uaBox');
+    row.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+      const act = b.dataset.act;
+      try {
+        if (act === 'pw') {
+          box.innerHTML = `<div class="field" style="margin-top:8px"><label>كلمة السر الجديدة (٨ حروف على الأقل)</label><input class="npw" type="text" autocomplete="off"></div><button class="btn small gold npwGo" style="margin-top:6px">حفظ</button>`;
+          box.querySelector('.npwGo').onclick = async () => { try { await api.userSet(u, { password: box.querySelector('.npw').value }); toast('اتغيرت كلمة السر'); again(); } catch (e) { toast(e.message || 'مشكلة'); } };
+        } else if (act === 'code') {
+          const r = await api.userSet(u, { resetCode: true }); await again();
+          const nb = document.querySelector(`[data-u="${CSS.escape(u)}"] .uaBox`); showCode(nb, u, r.setupCode);
+        } else if (act === 'role') {
+          box.innerHTML = `<div class="field" style="margin-top:8px"><label>الدور الجديد</label><select class="nrole"><option value="employee">موظف</option><option value="ops">تشغيل</option><option value="accounting">حسابات</option><option value="admin">مسؤول</option></select></div><button class="btn small gold nroleGo" style="margin-top:6px">حفظ</button>`;
+          box.querySelector('.nroleGo').onclick = async () => { try { await api.userSet(u, { role: box.querySelector('.nrole').value }); toast('اتغير الدور'); again(); } catch (e) { toast(e.message || 'مشكلة'); } };
+        } else if (act === 'dis') {
+          const cur = users.find(x => x.username === u);
+          await api.userSet(u, { disabled: !cur.disabled }); toast(cur.disabled ? 'اتفعّل' : 'اتوقف'); again();
+        } else if (act === 'del') {
+          box.innerHTML = `<div class="hint" style="margin-top:8px">متأكد إنك عايز تمسح <b dir="ltr">${esc(u)}</b>؟ التقارير اللي كتبها بتفضل.</div><button class="btn small danger delGo" style="margin-top:6px">أيوه امسح</button>`;
+          box.querySelector('.delGo').onclick = async () => { try { await api.userDel(u); toast('اتمسح'); again(); } catch (e) { toast(e.message || 'مشكلة'); } };
+        }
+      } catch (e) { toast(e.message || 'مشكلة'); }
+    });
+  });
+  $('#rsGo').onclick = async () => {
+    try { await api.call('POST', '/api/reset', { confirm: ($('#rsWord').value || '').trim() }); await api.refresh(); toast('اتمسحت كل البيانات'); again(); }
+    catch (e) { toast(e.message || 'مشكلة'); }
+  };
+  $('#adOut').onclick = async () => { try { await api.call('POST', '/api/logout'); } catch (e) { /* ignore */ } S.srv = null; S.role = ''; localStorage.removeItem('eq_role'); render(); };
+}
+
 async function renderAdminPanel() {
   const sess = adminSession();
   if (!sess) { renderAdminLogin(); return; }
+  if (api.mode === 'server') { await renderUsersPanel(sess); return; }
   const recs = await adminRecords();
   view.innerHTML = `
     ${brandingCard()}
