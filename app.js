@@ -54,12 +54,10 @@ const ROLES = {
   admin:      { label: 'مسؤول النظام', desc: 'يدير النظام كله ويراقب كل التقارير' },
   employee:   { label: 'موظف',        desc: 'يكتب تقرير معداته ويراجعه' },
   ops:        { label: 'إدارة تشغيل', desc: 'تراجع التقارير وتعتمدها' },
-  supervisor: { label: 'مشرف',        desc: 'يستلم التقارير ويعتمدها أو يرفضها فقط' },
   accounting: { label: 'حسابات',      desc: 'تضيف الأسعار وتحسب المستحق' },
   contractor: { label: 'مقاول',       desc: 'يشوف تقارير مقاوله ويطبعها' }
 };
 
-const isApprover = () => S.role === 'ops' || S.role === 'supervisor';
 const S = {
   role: localStorage.getItem('eq_role') || '',
   me: JSON.parse(localStorage.getItem('eq_me') || '{}'),
@@ -775,7 +773,7 @@ function updateBadges() {
   const t = document.querySelector('[data-tab=rejected]');
   if (t) { const n = rejectedMine().length; t.textContent = n ? `المرفوضة (${n})` : 'المرفوضة'; t.classList.toggle('alert', n > 0); }
   const l = document.querySelector('[data-tab=list]');
-  if (l && isApprover()) { const n = visibleReports().filter(r => r.status === 'submitted').length; l.textContent = n ? `التقارير (${n} جديد)` : 'التقارير'; }
+  if (l && S.role === 'ops') { const n = visibleReports().filter(r => r.status === 'submitted').length; l.textContent = n ? `التقارير (${n} جديد)` : 'التقارير'; }
 }
 function renderRejected() {
   const list = rejectedMine().sort((x, y) => y.seq - x.seq);
@@ -791,12 +789,12 @@ function renderRejected() {
 function renderList() {
   let list = visibleReports();
   if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
-  if (isApprover() || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
+  if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
   const pend = list.filter(r => r.status === 'submitted').length;
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
       <div><h2 style="margin:0">التقارير <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
-      <p class="hint" style="margin:2px 0 0">${isApprover() ? `بانتظار اعتمادك: <b style="color:#b8860b">${pend}</b> · بتتحدث لحظيًا` : 'بتتحدث لحظيًا على كل الأجهزة'}</p></div>
+      <p class="hint" style="margin:2px 0 0">${S.role === 'ops' ? `بانتظار اعتمادك: <b style="color:#b8860b">${pend}</b> · بتتحدث لحظيًا` : 'بتتحدث لحظيًا على كل الأجهزة'}</p></div>
       <div style="display:flex;gap:6px">
         <button class="btn ghost small" id="exportBtn">تصدير</button>
         <button class="btn ghost small" id="refresh">تحديث</button>
@@ -903,7 +901,7 @@ function openReport(id) {
   const money = seesMoney() ? `<p><b>المستحق: ${fmt(t.money)} جنيه</b></p>` : '';
   const actions = [];
   actions.push(`<button class="btn small gold" id="mPrint">طباعة</button>`);
-  if ((isApprover() || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small danger" id="mReject">رفض</button>`);
+  if ((S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small danger" id="mReject">رفض</button>`);
   if (S.role === 'employee' && r.status === 'rejected') actions.push(`<button class="btn small gold" id="mEdit">تعديل وإعادة إرسال</button>`);
   if (S.role === 'admin' && adminSession()) {
     if (r.status !== 'confirmed' && r.status !== 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`);
@@ -1633,7 +1631,7 @@ async function renderAdminAuth(username) {
   };
 }
 
-const ROLE_AR = { admin: 'مسؤول', employee: 'موظف', ops: 'تشغيل', supervisor: 'مشرف', accounting: 'حسابات' };
+const ROLE_AR = { admin: 'مسؤول', employee: 'موظف', ops: 'تشغيل', accounting: 'حسابات' };
 async function renderUsersPanel(sess) {
   let users = []; try { users = await api.usersList(); } catch (e) { toast(e.message || 'مشكلة'); }
   const admins = users.filter(u => u.role === 'admin').length;
@@ -1644,7 +1642,7 @@ async function renderUsersPanel(sess) {
       <p class="hint" style="margin:-4px 0 10px">اكتب الإيميل واختار الدور. لو المستخدم اختار كلمة سر اكتبها، ولو سيبتها فاضية هيظهرلك كود إعداد يدخل بيه أول مرة ويحط كلمته بنفسه. تقدر تضيف أكتر من مستخدم لكل دور. الحد الأقصى للمسؤولين ٤.</p>
       <div class="field" style="margin-bottom:8px"><label>الإيميل (اسم الدخول)</label><input id="uaEmail" type="text" inputmode="email" autocapitalize="none" placeholder="name@example.com"></div>
       <div class="field" style="margin-bottom:8px"><label>الاسم</label><input id="uaName" placeholder="اسم الموظف"></div>
-      <div class="field" style="margin-bottom:8px"><label>الدور</label><select id="uaRole"><option value="employee">موظف</option><option value="ops">تشغيل</option><option value="supervisor">مشرف</option><option value="accounting">حسابات</option><option value="admin">مسؤول</option></select></div>
+      <div class="field" style="margin-bottom:8px"><label>الدور</label><select id="uaRole"><option value="employee">موظف</option><option value="ops">تشغيل</option><option value="accounting">حسابات</option><option value="admin">مسؤول</option></select></div>
       <div class="field" style="margin-bottom:10px"><label>كلمة السر (اختياري، ٨ حروف على الأقل)</label><input id="uaPass" type="text" autocomplete="off" placeholder="سيبها فاضية لو هتديله كود إعداد"></div>
       <button class="btn gold" id="uaGo" style="width:100%">إضافة</button>
       <div id="uaOut"></div>
@@ -1697,7 +1695,7 @@ async function renderUsersPanel(sess) {
           const r = await api.userSet(u, { resetCode: true }); await again();
           const nb = document.querySelector(`[data-u="${CSS.escape(u)}"] .uaBox`); showCode(nb, u, r.setupCode);
         } else if (act === 'role') {
-          box.innerHTML = `<div class="field" style="margin-top:8px"><label>الدور الجديد</label><select class="nrole"><option value="employee">موظف</option><option value="ops">تشغيل</option><option value="supervisor">مشرف</option><option value="accounting">حسابات</option><option value="admin">مسؤول</option></select></div><button class="btn small gold nroleGo" style="margin-top:6px">حفظ</button>`;
+          box.innerHTML = `<div class="field" style="margin-top:8px"><label>الدور الجديد</label><select class="nrole"><option value="employee">موظف</option><option value="ops">تشغيل</option><option value="accounting">حسابات</option><option value="admin">مسؤول</option></select></div><button class="btn small gold nroleGo" style="margin-top:6px">حفظ</button>`;
           box.querySelector('.nroleGo').onclick = async () => { try { await api.userSet(u, { role: box.querySelector('.nrole').value }); toast('اتغير الدور'); again(); } catch (e) { toast(e.message || 'مشكلة'); } };
         } else if (act === 'dis') {
           const cur = users.find(x => x.username === u);
