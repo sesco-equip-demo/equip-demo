@@ -1311,8 +1311,8 @@ function renderServerLogin(needSetup, user) {
     ${brandBlock()}
     <div class="card logincard">
       <h2><span class="n">د</span> تسجيل الدخول</h2>
-      <p class="hint" style="margin:-4px 0 12px">${needSetup ? 'أول دخول لحسابك: اكتب كود الإعداد اللي اتسلملك، واختار كلمة السر بتاعتك.' : 'ادخل باسم المستخدم الخاص بدورك.'}</p>
-      <div class="field" style="margin-bottom:8px"><label>اسم المستخدم</label><input id="lgUser" autocomplete="username" autocapitalize="none" value="${esc(user || '')}" placeholder="مثال: accounting"></div>
+      <p class="hint" style="margin:-4px 0 12px">${needSetup ? 'أول دخول لحسابك: اكتب كود الإعداد اللي اتسلملك، واختار كلمة السر بتاعتك.' : 'ادخل بالإيميل وكلمة السر.'}</p>
+      <div class="field" style="margin-bottom:8px"><label>البريد الإلكتروني</label><input id="lgUser" type="text" inputmode="email" autocomplete="username" autocapitalize="none" value="${esc(user || '')}" placeholder="name@example.com"></div>
       ${needSetup ? `<div class="field" style="margin-bottom:8px"><label>كود الإعداد</label><input id="lgCode" autocapitalize="characters" placeholder="XXXXXXXXXX"></div>
         <div class="field" style="margin-bottom:8px"><label>اسمك</label><input id="lgName" placeholder="اسمك"></div>` : ''}
       <div class="field" style="margin-bottom:12px"><label>${needSetup ? 'كلمة السر الجديدة (٨ حروف على الأقل)' : 'كلمة السر'}</label><input id="lgPass" type="password" autocomplete="${needSetup ? 'new-password' : 'current-password'}"></div>
