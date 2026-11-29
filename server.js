@@ -92,7 +92,8 @@ if (firstRun.length) {
 
 
 /* بيانات تجريبية: بس لو DEMO_SEED=1 والقاعدة فاضية. الأسماء كلها بعلامة «تجريبي». */
-if (process.env.DEMO_SEED === '1' && db.prepare('SELECT COUNT(*) c FROM reports').get().c === 0) {
+if (process.env.DEMO_SEED === '1' && db.prepare('SELECT COUNT(*) c FROM reports').get().c === 0 && !db.prepare("SELECT v FROM meta WHERE k='seeded'").get()) {
+  db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('seeded','1')").run();
   const mk = (seq, st, shift) => ({ date: new Date().toISOString().slice(0, 10), shift, place: 'تجريبي – رصيف', client: 'تجريبي – عميل', cargo: 'تجريبي', supervisor: 'تجريبي', notes: 'بيانات تجريبية للعرض فقط', employee: { name: 'أحمد', phone: '' }, contractors: [{ name: 'محمد توفيق', rows: [{ eqId: 'demoeq1', type: 'حفار', model: 'حفار 1', rate: { work: 500, wait: 250 }, code: '1', start: '08:00', end: '18:00', stop: '1', work: 9, wait: '1', discH: '0', discCash: '0', note: '' }] }], createdBy: 'demo-seed' });
   [[1, 'submitted', 'day'], [2, 'confirmed', 'night'], [3, 'submitted', 'day']].forEach(([s, st, sh]) => { const n = new Date().toISOString(); db.prepare('INSERT INTO reports VALUES(?,?,?,?,?,?)').run('demo' + s, s, st, JSON.stringify(mk(s, st, sh)), n, n); });
   db.prepare('INSERT OR IGNORE INTO contractors VALUES(?)').run('محمد توفيق');
@@ -431,6 +432,14 @@ async function api(req, res, url) {
       if (b.confirm !== 'مسح') return json(res, 400, { error: 'اكتب كلمة التأكيد' });
       db.exec("DELETE FROM reports; DELETE FROM prices; DELETE FROM equipment; DELETE FROM contractors; DELETE FROM errors; DELETE FROM meta WHERE k='counter';");
       audit(ses.username, 'reset', 'all demo data'); pushEvent('reports'); pushEvent('prices'); return json(res, 200, { ok: true });
+    }
+    if (p === '/api/clear-reports' && m === 'POST') {
+      const b = await readBody(req);
+      if (b.confirm !== 'مسح') return json(res, 400, { error: 'اكتب كلمة التأكيد' });
+      const n = db.prepare('SELECT COUNT(*) c FROM reports').get().c;
+      db.exec("DELETE FROM reports; DELETE FROM closed_months; DELETE FROM meta WHERE k='counter';");
+      db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('seeded','1')").run();
+      audit(ses.username, 'reports.clear', String(n)); pushEvent('reports'); return json(res, 200, { deleted: n });
     }
     if (p === '/api/audit' && m === 'GET') return json(res, 200, db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all());
     if (p === '/api/errors' && m === 'GET') return json(res, 200, db.prepare('SELECT * FROM errors ORDER BY id DESC LIMIT 50').all());
