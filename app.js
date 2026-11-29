@@ -376,15 +376,25 @@ function rateOfRow(r) {
 }
 const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
 const contractorsAll = () => Array.from(new Set([...(S.contractors || []), ...(S.equipment || []).map(e => e.contractor)])).sort((x, y) => x.localeCompare(y, 'ar'));
+function parseTime(t) {
+  if (t == null) return null;
+  let s = String(t).trim().toLowerCase();
+  if (!s) return null;
+  s = s.replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x660).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 0x6F0).replace(/[:.\u066B\u060C]/g, ':');
+  const pm = /(م|pm|p\.m|مساء|عصر|ظهر)/.test(s), am = /(ص|am|a\.m|صباح|فجر)/.test(s);
+  const m = s.match(/(\d{1,2})(?::(\d{1,2}))?/);
+  if (!m) return null;
+  let h = +m[1], mi = m[2] ? +m[2] : 0;
+  if (mi > 59 || h > 24) return null;
+  if (pm || am) { if (h > 12) return null; if (pm && h < 12) h += 12; if (am && h === 12) h = 0; }
+  return (h % 24) * 60 + mi;
+}
 function rowHours(r) {
-  let h = 0;
-  if (r.start && r.end) {
-    const [sh, sm] = r.start.split(':').map(Number), [eh, em] = r.end.split(':').map(Number);
-    let mins = (eh * 60 + em) - (sh * 60 + sm);
-    if (mins < 0) mins += 24 * 60;
-    h = mins / 60;
-    h -= num(r.stop);
-  } else h = num(r.work);
+  const a = parseTime(r.start), b = parseTime(r.end);
+  if (a == null || b == null) return 0;
+  let mins = b - a;
+  if (mins < 0) mins += 24 * 60;
+  const h = mins / 60 - num(r.stop);
   return Math.max(0, Math.round(h * 100) / 100);
 }
 function rowCalc(r) {
@@ -618,16 +628,15 @@ function equipmentCard(r, ci, ri) {
         ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">النوع: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>نوع المعدة</label><input data-k="c.${ci}.r.${ri}.type" value="${esc(r.type)}" placeholder="مثال: حفار"></div>
         <div class="field"><label>اسم / موديل المعدة</label><input data-k="c.${ci}.r.${ri}.model" value="${esc(r.model || '')}" placeholder="اختياري"></div>`}
         <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" value="${esc(r.code)}" placeholder="مثال: 10"></div>
-        <div class="field"><label>بداية التشغيل</label><input type="time" data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}"></div>
-        <div class="field"><label>نهاية التشغيل</label><input type="time" data-k="c.${ci}.r.${ri}.end" value="${esc(r.end)}"></div>
+        <div class="field"><label>بداية التشغيل</label><input data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}" placeholder="مثال: ٨ ص"></div>
+        <div class="field"><label>نهاية التشغيل</label><input data-k="c.${ci}.r.${ri}.end" value="${esc(r.end)}" placeholder="مثال: ٧ م"></div>
         <div class="field"><label>التوقف (ساعة)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.stop" value="${esc(r.stop)}" placeholder="0"></div>
-        <div class="field"><label>ساعات العمل</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.work" value="${esc(r.work)}" placeholder="تتحسب لوحدها"></div>
         <div class="field"><label>ساعات الانتظار</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.wait" value="${esc(r.wait)}" placeholder="0"></div>
         <div class="field"><label>خصم ساعات</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discH" value="${esc(r.discH)}" placeholder="0"></div>
         <div class="field"><label>خصم نقدي (جنيه)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discCash" value="${esc(r.discCash)}" placeholder="0"></div>
         <div class="field"><label>ملاحظة المعدة</label><input data-k="c.${ci}.r.${ri}.note" value="${esc(r.note)}" placeholder="اختياري"></div>
       </div>
-      <div class="tot"><span class="pill">ساعات العمل: <b>${fmt(h.work)}</b></span><span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
+      <div class="tot"><span class="pill">ساعات العمل (تلقائي): <b>${fmt(h.work)}</b></span>${(r.start||r.end)&&(parseTime(r.start)==null||parseTime(r.end)==null)?'<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>':''}<span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
     </div>`;
 }
 
@@ -912,7 +921,7 @@ function openReport(id) {
     S.draft = {
       editingId: r.id, editingSeq: r.seq, rejectReason: r.rejectReason || '',
       date: r.date, shift: r.shift, shiftStart: r.shiftStart || '', shiftEnd: r.shiftEnd || '', place: r.place, client: r.client, cargo: r.cargo, supervisor: r.supervisor,
-      contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x })) })),
+      contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x, work: '' })) })),
       notes: r.notes, employeeName: r.employee?.name || '', employeePhone: r.employee?.phone || '', signature: r.signature || ''
     };
     S.tab = 'new'; closeModal(); renderChrome(); render();
