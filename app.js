@@ -646,6 +646,13 @@ function onFormInput(e) {
   if (!k) return;
   const path = k.split('.').map(p => p === 'r' ? 'rows' : p === 'c' ? 'contractors' : p).join('.');
   setPath(S.draft, path, t.value);
+  const mm = k.match(/^c\.(\d+)\.r\.(\d+)\./);
+  if (mm && t.closest('.eq')) {
+    const r = S.draft.contractors[+mm[1]].rows[+mm[2]], c = rowCalc(r), box = t.closest('.eq');
+    const bad = (r.start || r.end) && (parseTime(r.start) == null || parseTime(r.end) == null);
+    const tot = box.querySelector('.tot');
+    if (tot) tot.innerHTML = `<span class="pill">ساعات العمل (تلقائي): <b>${fmt(c.work)}</b></span><span class="pill">الانتظار: <b>${fmt(c.wait)}</b></span>` + (bad ? '<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>' : '');
+  }
   if (/\.eqId$/.test(k)) {
     const e = eqOf(t.value), base = path.replace(/eqId$/, '');
     setPath(S.draft, base + 'type', e ? e.type || '' : ''); setPath(S.draft, base + 'model', e ? e.name : ''); if (e && e.code) setPath(S.draft, base + 'code', e.code);
