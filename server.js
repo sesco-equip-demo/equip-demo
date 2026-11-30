@@ -257,7 +257,8 @@ async function api(req, res, url) {
     const cs = closedSet();
     let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs));
     if (role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived);
-    if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username);
+    rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
+    if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && !x.archived);
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
     return json(res, 200, rows);
   }
@@ -279,7 +280,7 @@ async function api(req, res, url) {
     if (closedSet().has(monthOf(b.date))) return json(res, 409, { error: 'الشهر ده اتقفل. غيّر التاريخ أو اطلب من المسؤول يعيد فتحه.' });
     const id = 'r' + crypto.randomBytes(8).toString('hex'), now = new Date().toISOString();
     const body = { ...b }; delete body.id; delete body.createdAt; body.createdBy = ses.username; snapRates(body);
-    try { db.prepare('INSERT INTO reports VALUES(?,?,?,?,?,?)').run(id, b.seq, 'submitted', JSON.stringify(body), now, now); }
+    try { db.prepare('INSERT INTO reports VALUES(?,?,?,?,?,?)').run(id, b.seq, role === 'employee' ? 'draft' : 'submitted', JSON.stringify(body), now, now); }
     catch (e) { return json(res, 409, { error: 'الرقم ده موجود' }); }
     audit(ses.username, 'report.create', b.seq); pushEvent('reports'); return json(res, 200, { id });
   }
@@ -298,6 +299,10 @@ async function api(req, res, url) {
       if (row.status === 'submitted' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
         if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); }
     } else if (role === 'employee') {
+      if (row.status === 'draft' && oldBody.createdBy === ses.username && !('createdBy' in b)) {
+        if (closedSet().has(monthOf(b.date || oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل.' });
+        allowed = true; newStatus = 'draft'; delete b.status; delete b.rejectReason;
+      }
       // الموظف يعدل في حالة واحدة بس: تقرير ارتد من التشغيل وهو صاحبه
       if (row.status === 'rejected' && oldBody.createdBy === ses.username && !('createdBy' in b)) {
         if (closedSet().has(monthOf(b.date || oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل.' });
@@ -311,6 +316,21 @@ async function api(req, res, url) {
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
 
+  if (p === '/api/close-shift' && m === 'POST') {
+    if (role !== 'employee') return json(res, 403, { error: 'للموظف بس' });
+    const b = await readBody(req);
+    const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+    let n = 0; const now = new Date().toISOString();
+    for (const id of ids) {
+      const row = db.prepare('SELECT * FROM reports WHERE id=?').get(id);
+      if (!row || row.status !== 'draft') continue;
+      const body = JSON.parse(row.body);
+      if (body.createdBy !== ses.username) continue;
+      body.shiftClosedAt = now;
+      db.prepare("UPDATE reports SET status='submitted', body=?, updated_at=? WHERE id=?").run(JSON.stringify(body), now, id); n++;
+    }
+    audit(ses.username, 'shift.close', n); pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+  }
   if (p === '/api/close-day' && m === 'POST') {
     if (role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
     const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
