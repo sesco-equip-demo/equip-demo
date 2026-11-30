@@ -563,10 +563,6 @@ function renderForm() {
     </div>
 
     <div class="bar">
-      <div class="sum">
-        <div class="l">إجمالي ساعات العمل · الانتظار</div>
-        <div class="v" id="sumTxt">0 · 0</div>
-      </div>
       <button class="btn gold" id="submitBtn">${d.editingId ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير'}</button>
     </div>`;
 
@@ -574,7 +570,7 @@ function renderForm() {
     const rows = d.contractors.flatMap(c => c.rows);
     let w = 0, h = 0;
     rows.forEach(r => { const c = rowCalc(r); w += c.work; h += c.wait; });
-    $('#sumTxt').textContent = `${fmt(w)} · ${fmt(h)}`;
+    const st = $('#sumTxt'); if (st) st.textContent = `${fmt(w)} · ${fmt(h)}`;
   };
   recalc();
   $$('[data-shift]').forEach(b => b.onclick = () => { d.shift = b.dataset.shift; renderForm(); });
