@@ -529,7 +529,7 @@ function renderForm() {
             <button data-shift="night" class="${d.shift === 'night' ? 'on' : ''}">ليلي</button>
           </div>
         </div>
-        <div class="field"><label>اسم الباخرة / مكان العمل</label><input data-k="place" value="${esc(d.place)}" placeholder="مثال: رصيف ٤ – الباخرة ..."></div>
+        <div class="field"><label>اسم الباخرة / مكان العمل</label><input data-k="place" list="dlPlace" value="${esc(d.place)}" placeholder="مثال: رصيف ٤ – الباخرة ..."><datalist id="dlPlace">${Array.from(new Set((S.reports || []).map(r => String(r.place || '').trim()).filter(Boolean))).map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
         <div class="field"><label>العميل</label><input data-k="client" value="${esc(d.client)}" placeholder="اسم العميل"></div>
         <div class="field"><label>نوع البضاعة</label><input data-k="cargo" value="${esc(d.cargo)}" placeholder="خردة / حبوب / يوريا..."></div>
         <div class="field"><label>مشرف الوردية</label><input data-k="supervisor" value="${esc(d.supervisor)}" placeholder="اسم المشرف"></div>
@@ -817,6 +817,19 @@ function renderList() {
   if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
   if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
   const pend = list.filter(r => r.status === 'submitted').length;
+  const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
+  const placeCounts = {};
+  list.forEach(r => { const k = placeOf(r); placeCounts[k] = (placeCounts[k] || 0) + 1; });
+  const places = Object.keys(placeCounts).sort((a, b) => placeCounts[b] - placeCounts[a] || a.localeCompare(b, 'ar'));
+  if (S.placeFilter && !placeCounts[S.placeFilter]) S.placeFilter = '';
+  const allList = list;
+  if (S.placeFilter) list = list.filter(r => placeOf(r) === S.placeFilter);
+  const chips = places.length || S.placeFilter ? `
+    <div class="card" style="padding:10px"><div class="hint" style="margin:0 0 6px">فلتر حسب المكان</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        <button class="btn small ${S.placeFilter ? 'ghost' : 'gold'}" data-place="">الكل (${allList.length})</button>
+        ${places.map(pl => `<button class="btn small ${S.placeFilter === pl ? 'gold' : 'ghost'}" data-place="${esc(pl)}">${esc(pl)} (${placeCounts[pl]})</button>`).join('')}
+      </div></div>` : '';
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
       <div><h2 style="margin:0">التقارير <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
@@ -826,8 +839,10 @@ function renderList() {
         <button class="btn ghost small" id="refresh">تحديث</button>
       </div>
     </div>
+    ${chips}
     ${list.length ? list.map(r => reportCard(r)).join('') : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
+  $$('[data-place]').forEach(b => b.onclick = () => { S.placeFilter = b.dataset.place; renderList(); });
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
   $('#refresh').onclick = () => { api.mode === 'local' ? api._emitLocal() : renderList(); toast('اتحدث'); };
   $('#exportBtn').onclick = () => exportModal(list);
