@@ -418,7 +418,7 @@ function totalsOf(rep) {
 function newRow() { return { type: '', code: '', start: '', end: '', stop: '', work: '', wait: '', discH: '', discCash: '', note: '' }; }
 function newDraft() {
   return {
-    date: todayISO(), shift: 'day', shiftStart: '', shiftEnd: '', place: '', client: '', cargo: '',
+    date: todayISO(), shift: 'day', shiftStart: '', shiftEnd: '', equipCount: '', place: '', client: '', cargo: '',
     contractors: [{ name: '', rows: [newRow()] }],
     notes: '', supervisor: '',
     employeeName: (S.role === 'employee' && S.srv) ? '' : (S.me.name || ''), employeePhone: (S.role === 'employee' && S.srv) ? '' : (S.me.phone || ''), signature: ''
@@ -533,7 +533,7 @@ function renderForm() {
         <div class="field"><label>العميل</label><input data-k="client" value="${esc(d.client)}" placeholder="اسم العميل"></div>
         <div class="field"><label>نوع البضاعة</label><input data-k="cargo" value="${esc(d.cargo)}" placeholder="خردة / حبوب / يوريا..."></div>
         <div class="field"><label>مشرف الوردية</label><input data-k="supervisor" value="${esc(d.supervisor)}" placeholder="اسم المشرف"></div>
-        <div class="field"><label>عدد المعدات (تلقائي)</label><input id="eqCountHdr" value="0" readonly style="background:#f2f4f7;font-weight:800"></div>
+        <div class="field"><label>عدد المعدات</label><input data-k="equipCount" value="${esc(d.equipCount || '')}" placeholder="مثال: ٥ حفارات"></div>
       </div>
     </div>
 
@@ -575,7 +575,6 @@ function renderForm() {
     let w = 0, h = 0;
     rows.forEach(r => { const c = rowCalc(r); w += c.work; h += c.wait; });
     $('#sumTxt').textContent = `${fmt(w)} · ${fmt(h)}`;
-    const ec = $('#eqCountHdr'); if (ec) ec.value = String(rows.filter(r => r.type || r.code || r.eqId).length);
   };
   recalc();
   $$('[data-shift]').forEach(b => b.onclick = () => { d.shift = b.dataset.shift; renderForm(); });
@@ -626,8 +625,8 @@ function equipmentCard(r, ci, ri) {
       <div class="grid">
         ${regs.length ? `<div class="field" style="grid-column:1/-1"><label>المعدة (من معدات المقاول)</label>
           <select data-k="c.${ci}.r.${ri}.eqId"><option value="">— معدة غير مسجلة (اكتب يدوي) —</option>${regs.map(e => `<option value="${esc(e.id)}" ${r.eqId === e.id ? 'selected' : ''}>${esc(e.name)}${e.type ? ' · ' + esc(e.type) : ''}${e.code ? ' · ' + esc(e.code) : ''}</option>`).join('')}</select></div>` : ''}
-        ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">النوع: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>نوع المعدة</label><input data-k="c.${ci}.r.${ri}.type" value="${esc(r.type)}" placeholder="مثال: حفار"></div>
-        <div class="field"><label>اسم / موديل المعدة</label><input data-k="c.${ci}.r.${ri}.model" value="${esc(r.model || '')}" placeholder="اختياري"></div>`}
+        ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">المعدة: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>المعدة</label><input data-k="c.${ci}.r.${ri}.type" value="${esc(r.type)}" placeholder="مثال: حفار كوماتسو 200"></div>
+      `}
         <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" value="${esc(r.code)}" placeholder="مثال: 10"></div>
         <div class="field"><label>بداية التشغيل</label><input data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}" placeholder="مثال: ٨ ص"></div>
         <div class="field"><label>نهاية التشغيل</label><input data-k="c.${ci}.r.${ri}.end" value="${esc(r.end)}" placeholder="مثال: ٧ م"></div>
@@ -720,7 +719,7 @@ async function submitReport() {
   try {
     const seq = d.editingId ? d.editingSeq : await api.nextSeq();
     const rep = {
-      seq, date: d.date, shift: d.shift, shiftStart: (d.shiftStart || '').trim(), shiftEnd: (d.shiftEnd || '').trim(), place: d.place, client: d.client, cargo: d.cargo,
+      seq, date: d.date, shift: d.shift, shiftStart: (d.shiftStart || '').trim(), shiftEnd: (d.shiftEnd || '').trim(), place: d.place, client: d.client, cargo: d.cargo, equipCount: (d.equipCount || '').trim(),
       supervisor: d.supervisor, notes: d.notes,
       employee: { name: d.employeeName, phone: d.employeePhone },
       contractors: d.contractors.map(c => ({ name: c.name, rows: c.rows.map(r => ({ ...r, work: rowCalc(r).work })) })),
@@ -928,7 +927,7 @@ function openReport(id) {
   if ($('#mEdit')) $('#mEdit').onclick = () => {
     S.draft = {
       editingId: r.id, editingSeq: r.seq, rejectReason: r.rejectReason || '',
-      date: r.date, shift: r.shift, shiftStart: r.shiftStart || '', shiftEnd: r.shiftEnd || '', place: r.place, client: r.client, cargo: r.cargo, supervisor: r.supervisor,
+      date: r.date, shift: r.shift, shiftStart: r.shiftStart || '', shiftEnd: r.shiftEnd || '', place: r.place, client: r.client, cargo: r.cargo, equipCount: r.equipCount || '', supervisor: r.supervisor,
       contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x, work: '' })) })),
       notes: r.notes, employeeName: r.employee?.name || '', employeePhone: r.employee?.phone || '', signature: r.signature || ''
     };
@@ -979,7 +978,7 @@ function sheetHTML(rep, copy) {
     <div class="kv">
       <div><b>العميل:</b> ${esc(rep.client || '—')}</div>
       <div><b>نوع البضاعة:</b> ${esc(rep.cargo || '—')}</div>
-      <div><b>عدد المعدات:</b> ${equipCount}</div>
+      <div><b>عدد المعدات:</b> ${esc(rep.equipCount || '') || equipCount}</div>
       <div><b>مشرف الوردية:</b> ${esc(rep.supervisor || '—')}</div>
       <div><b>الموظف:</b> ${esc(rep.employee?.name || '—')}</div>
       <div><b>التليفون:</b> ${esc(rep.employee?.phone || '—')}</div>
