@@ -362,7 +362,7 @@ function paintConn() {
   else if (api.online) { dot.className = 'dot on'; txt.textContent = 'متصل · قاعدة بيانات مشتركة'; }
   else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
 }
-function renderIfList() { updateBadges(); if (S.role && (S.tab === 'list' || S.tab === 'rejected')) render(); }
+function renderIfList() { updateBadges(); if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock')) render(); }
 function renderIfPrices() { if (S.role && (S.tab === 'prices' || S.tab === 'equip')) render(); }
 
 /* ================= pricing math ================= */
@@ -517,7 +517,7 @@ function renderForm() {
   if (!S.draft) S.draft = newDraft();
   const d = S.draft;
   view.innerHTML = `
-    ${d.editingId ? `<div class="card" style="border-inline-start:5px solid #d92d20"><b>تعديل التقرير المرفوض رقم ${d.editingSeq}</b><div class="hint" style="margin-top:4px;color:#b42318">مرفوض بسبب: ${esc(d.rejectReason || '—')}</div>
+    ${d.editingId ? `<div class="card" style="border-inline-start:5px solid #d92d20"><b>${d.editingStatus === 'draft' ? 'تعديل التقرير رقم ' : 'تعديل التقرير المرفوض رقم '}${d.editingSeq}</b>${d.editingStatus === 'draft' ? '' : `<div class="hint" style="margin-top:4px;color:#b42318">مرفوض بسبب: ${esc(d.rejectReason || '—')}</div>`}
       <button class="btn ghost small" id="cancelEdit" style="margin-top:8px">إلغاء التعديل</button></div>` : ''}
     <div class="card">
       <h2><span class="n">١</span> بيانات التقرير</h2>
@@ -595,7 +595,7 @@ function renderForm() {
   });
   initSig();
   $('#submitBtn').onclick = reviewReport;
-  if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { S.draft = newDraft(); S.tab = 'rejected'; render(); };
+  if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { const was = S.draft.editingStatus; S.draft = newDraft(); S.tab = was === 'draft' ? 'mine' : 'rejected'; renderChrome(); render(); };
 }
 
 function contractorCard(c, ci) {
@@ -694,6 +694,17 @@ function initSig() {
 }
 
 /* ================= review before submit ================= */
+function detectShift(contractors, fallback) {
+  const t = String((((contractors || []).flatMap(c => c.rows || []).find(r => String(r.start || '').trim()) || {}).start) || '')
+    .replace(/[٠-٩]/g, ch => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch)));
+  const m = t.match(/(\d{1,2})/);
+  if (!m) return fallback;
+  let h = parseInt(m[1], 10);
+  if (h > 24) return fallback;
+  const pm = /م|pm/i.test(t), am = /ص|am/i.test(t);
+  if (pm && h < 12) h += 12; else if (am && h === 12) h = 0;
+  return (h >= 7 && h < 19) ? 'day' : 'night';
+}
 function reviewReport() {
   const d = S.draft;
   const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
@@ -715,7 +726,7 @@ function reviewReport() {
       <div class="hint" style="margin-top:4px">ده شكل التقرير زي ما هيتطبع. لو في حاجة غلط ارجع عدّل.</div>
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn ghost" id="revEdit" style="flex:1">تعديل التقرير</button>
-        <button class="btn gold" id="submitBtn" style="flex:1">${d.editingId ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير'}</button>
+        <button class="btn gold" id="submitBtn" style="flex:1">${d.editingId && d.editingStatus !== 'draft' ? 'إعادة الإرسال للتشغيل' : (d.editingStatus === 'draft' ? 'حفظ التعديل' : 'تسليم التقرير')}</button>
       </div>
     </div>
     ${sheetHTML(rep, 'ops')}`;
@@ -746,26 +757,29 @@ async function submitReport() {
   try {
     const seq = d.editingId ? d.editingSeq : await api.nextSeq();
     const rep = {
-      seq, date: d.date, shift: d.shift, shiftStart: (d.shiftStart || '').trim(), shiftEnd: (d.shiftEnd || '').trim(), place: d.place, client: d.client, cargo: d.cargo, equipCount: (d.equipCount || '').trim(),
+      seq, date: d.date, shift: detectShift(d.contractors, d.shift), shiftStart: (d.shiftStart || '').trim(), shiftEnd: (d.shiftEnd || '').trim(), place: d.place, client: d.client, cargo: d.cargo, equipCount: (d.equipCount || '').trim(),
       supervisor: d.supervisor, notes: d.notes,
       employee: { name: d.employeeName, phone: d.employeePhone },
       contractors: d.contractors.map(c => ({ name: c.name, rows: c.rows.map(r => ({ ...r, work: rowCalc(r).work })) })),
       signature: d.signature, status: 'submitted', createdBy: api.uid
     };
     rep.totals = totalsOf(rep);
-    if (d.editingId) { const { seq: _s, createdBy: _c, ...fields } = rep; await api.updateReport(d.editingId, { ...fields, status: 'submitted' }); } else await api.addReport(rep);
+    const asDraft = api.mode === 'server' && S.role === 'employee' && (!d.editingId || d.editingStatus === 'draft');
+    if (asDraft) rep.status = 'draft';
+    if (d.editingId) { const { seq: _s, createdBy: _c, ...fields } = rep; await api.updateReport(d.editingId, { ...fields, status: asDraft ? 'draft' : 'submitted' }); } else await api.addReport(rep);
     const wasEdit = !!d.editingId;
     S.draft = newDraft();
-    modal(`<h3>${wasEdit ? `اتبعت التقرير رقم ${seq} تاني للتشغيل ✅` : `اتسلم التقرير رقم ${seq} ✅`}</h3>
-      <p>التقرير بقى في قاعدة البيانات المشتركة، وأي جهاز تاني بيفتح السيستم هيشوفه على طول.</p>
+    if (asDraft) S.tab = 'mine';
+    modal(`<h3>${asDraft ? `اتحفظ التقرير رقم ${seq} ✅` : (wasEdit ? `اتبعت التقرير رقم ${seq} تاني للتشغيل ✅` : `اتسلم التقرير رقم ${seq} ✅`)}</h3>
+      <p>${asDraft ? 'التقرير في «تقاريري» ولسه ما وصلش للتشغيل. تقدر تفتحه وتعدّل فيه، وهيتبعت لما تضغط «تقفيل الوردية».' : 'التقرير بقى في قاعدة البيانات المشتركة، وأي جهاز تاني بيفتح السيستم هيشوفه على طول.'}</p>
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">تم</button>
       <button class="btn small gold" id="printNow">طباعة التقرير</button></div>`);
     $('#printNow').onclick = () => { closeModal(); printReport(rep); };
-    renderForm();
+    if (asDraft) { renderChrome(); render(); } else renderForm();
   } catch (e) {
     console.error(e);
     toast('حصلت مشكلة في التسليم، جرب تاني');
-    btn.disabled = false; btn.textContent = S.draft.editingId ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير';
+    btn.disabled = false; btn.textContent = S.draft.editingId && S.draft.editingStatus !== 'draft' ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير';
   }
 }
 function confirmBox(msg) {
@@ -788,6 +802,7 @@ function visibleReports() {
   return all;
 }
 function statusBadge(s) {
+  if (s === 'draft') return '<span class="badge">محفوظ · لسه ما اتبعتش</span>';
   if (s === 'confirmed') return '<span class="badge conf">معتمد</span>';
   if (s === 'canceled') return '<span class="badge canc">ملغي</span>';
   if (s === 'rejected') return '<span class="badge canc">مرفوض</span>';
@@ -944,6 +959,7 @@ function openReport(id) {
   const actions = [];
   actions.push(`<button class="btn small gold" id="mPrint">طباعة</button>`);
   if ((S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small danger" id="mReject">رفض</button>`);
+  if (S.role === 'employee' && r.status === 'draft') actions.push(`<button class="btn small gold" id="mEdit">تعديل</button>`);
   if (S.role === 'employee' && r.status === 'rejected') actions.push(`<button class="btn small gold" id="mEdit">تعديل وإعادة إرسال</button>`);
   if (S.role === 'admin' && adminSession()) {
     if (r.status !== 'confirmed' && r.status !== 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`);
@@ -969,7 +985,7 @@ function openReport(id) {
   };
   if ($('#mEdit')) $('#mEdit').onclick = () => {
     S.draft = {
-      editingId: r.id, editingSeq: r.seq, rejectReason: r.rejectReason || '',
+      editingId: r.id, editingSeq: r.seq, editingStatus: r.status, rejectReason: r.rejectReason || '',
       date: r.date, shift: r.shift, shiftStart: r.shiftStart || '', shiftEnd: r.shiftEnd || '', place: r.place, client: r.client, cargo: r.cargo, equipCount: r.equipCount || '', supervisor: r.supervisor,
       contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x, work: '' })) })),
       notes: r.notes, employeeName: r.employee?.name || '', employeePhone: r.employee?.phone || '', signature: r.signature || ''
@@ -1051,7 +1067,7 @@ function printReport(rep) {
     </div>
     ${copies.map(c => sheetHTML(rep, c)).join('')}`;
   $('#doPrint').onclick = () => window.print();
-  $('#backList').onclick = () => { S.tab = 'list'; renderChrome(); render(); };
+  $('#backList').onclick = () => { S.tab = S.role === 'employee' ? 'mine' : 'list'; renderChrome(); render(); };
 }
 
 /* ================= prices ================= */
@@ -1519,6 +1535,43 @@ function renderDayClose() {
   };
   bind(renderDayClose);
 }
+function shiftGroups(list) {
+  const m = {};
+  list.forEach(r => { const k = r.date + '|' + (detectShift(r.contractors, r.shift)); (m[k] = m[k] || []).push(r); });
+  return Object.keys(m).sort().reverse().map(k => { const [date, shift] = k.split('|'); return { key: k, date, shift, reps: m[k].sort((x, y) => x.seq - y.seq) }; });
+}
+const shiftName = (s) => s === 'night' ? 'وردية ليلية' : 'وردية نهارية';
+function renderMine() {
+  const drafts = visibleReports().filter(r => r.status === 'draft');
+  const groups = shiftGroups(drafts);
+  view.innerHTML = `
+    <div class="card"><h2 style="margin:0 0 6px">تقاريري <span class="pill" style="margin-inline-start:6px">${drafts.length}</span></h2>
+      <p class="hint" style="margin:0">التقارير اللي كتبتها ولسه ما اتبعتتش للتشغيل. تقدر تفتح أي تقرير وتعدّل فيه. لما تخلص الوردية اضغط «تقفيل الوردية» وكلها هتتبعت للتشغيل.</p></div>
+    ${groups.length ? groups.map(g => `<div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${fmtDate(g.date)} · ${shiftName(g.shift)} <span class="pill">${g.reps.length}</span></b>
+      <button class="btn small" data-closeshift="${g.key}">تقفيل الوردية</button></div>
+      <div style="margin-top:8px">${g.reps.map(r => reportCard(r)).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير محفوظة. التقرير اللي تسلّمه هيظهر هنا لحد ما تقفل الوردية.</div></div>'}`;
+  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  $$('[data-closeshift]').forEach(b => b.onclick = () => {
+    const g = groups.find(x => x.key === b.dataset.closeshift); if (!g) return;
+    modal(`<h3>تقفيل الوردية</h3><p>${g.reps.length} تقرير (${fmtDate(g.date)} · ${shiftName(g.shift)}) هيتبعتوا للتشغيل، وبعدها ما تقدرش تعدّل فيهم. نسختك هتتحفظ في «المخزون».</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small" id="csGo">تأكيد وإرسال للتشغيل</button></div>`);
+    $('#csGo').onclick = async () => {
+      try { const r = await api.call('POST', '/api/close-shift', { ids: g.reps.map(x => x.id) }); await api.refresh(); closeModal(); toast(`اتبعت ${r.count} تقرير للتشغيل`); renderMine(); }
+      catch (e) { toast(e.message || 'حصل خطأ'); }
+    };
+  });
+}
+function renderStock() {
+  const sent = visibleReports().filter(r => r.status !== 'draft' && r.status !== 'rejected');
+  const groups = shiftGroups(sent);
+  view.innerHTML = `
+    <div class="card"><h2 style="margin:0 0 6px">المخزون <span class="pill" style="margin-inline-start:6px">${sent.length}</span></h2>
+      <p class="hint" style="margin:0">نسختك من كل التقارير اللي بعتّها للتشغيل، مرتبة باليوم والوردية. للرجوع إليها بس.</p></div>
+    ${groups.length ? groups.map(g => `<div class="card"><b>${fmtDate(g.date)} · ${shiftName(g.shift)} <span class="pill">${g.reps.length}</span></b>
+      <div style="margin-top:8px">${g.reps.map(r => reportCard(r)).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">لسه ما بعتّش تقارير.</div></div>'}`;
+  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+}
 function renderOpsMonth(month, back) {
   const months = Array.from(new Set((S.reports || []).map(monthOf).filter(Boolean))).sort().reverse();
   month = month || S.opsMonth || months[0] || todayISO().slice(0, 7); S.opsMonth = month;
@@ -1864,6 +1917,8 @@ function render() {
   if (S.role === 'admin' && !adminSession()) { renderAdminLogin(); return; }
   if (S.tab === 'new') renderForm();
   else if (S.tab === 'list') renderList();
+  else if (S.tab === 'mine') { if (S.role === 'employee') renderMine(); else renderList(); }
+  else if (S.tab === 'stock') { if (S.role === 'employee') renderStock(); else renderList(); }
   else if (S.tab === 'rejected') { if (S.role === 'employee') renderRejected(); else renderList(); }
   else if (S.tab === 'prices' || S.tab === 'equip') renderEquip();
   else if (S.tab === 'health') renderHealth(false);
