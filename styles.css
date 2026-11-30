@@ -150,7 +150,7 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 
 /* ---------- print ---------- */
 .sheet{
-  background:#fff; color:#000; width:210mm; min-height:297mm; padding:10mm 9mm; margin:0 auto 16px;
+  background:#fff; color:#000; width:297mm; min-height:210mm; padding:10mm 9mm; margin:0 auto 16px;
   box-shadow:0 4px 24px rgba(0,0,0,.12); font-size:11.5pt; line-height:1.45
 }
 .sheet .hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}
@@ -173,7 +173,7 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 .sheet .sigimg{max-height:52px}
 .sheet .copy{font-size:8.5pt;color:#444;text-align:center;margin-top:6px}
 @media print{
-  @page{size:A4; margin:0}
+  @page{size:A4 landscape; margin:0}
   body{background:#fff}
   .appbar,.tabs,.bar,.toast,.modal,.noprint{display:none !important}
   main{padding:0; max-width:none}
