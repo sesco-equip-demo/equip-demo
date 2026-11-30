@@ -286,3 +286,12 @@ body{background:radial-gradient(1200px 400px at 50% -120px,#dfe9f5 0%,var(--bg) 
 details.eqgrp>summary{cursor:pointer;list-style:none;padding:4px 2px 10px;font-size:15px}
 details.eqgrp>summary::-webkit-details-marker{display:none}
 details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
+
+/* phone: fit the whole table in view, no sideways scroll */
+@media screen and (max-width: 780px){
+  .sheet .tblwrap{overflow-x:visible}
+  .sheet table{min-width:0 !important;width:100%;font-size:6.6pt !important}
+  .sheet th{white-space:normal;font-size:6pt;line-height:1.15}
+  .sheet th,.sheet td{padding:5px 1px !important}
+  .sheet td{height:30px !important}
+}
