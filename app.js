@@ -756,7 +756,7 @@ const monthOf = (r) => String((r && r.date) || '').slice(0, 7);
 function closedList() { try { return JSON.parse(localStorage.getItem('eq_closed') || '[]'); } catch (e) { return []; } }
 function isArchived(r) { return api.mode === 'server' ? !!r.archived : closedList().includes(monthOf(r)); }
 function visibleReports() {
-  const all = (S.reports || []).filter(r => !isArchived(r));
+  const all = (S.reports || []).filter(r => S.role === 'employee' || !isArchived(r));
   if (S.role === 'employee') return all.filter(r => S.srv ? r.createdBy === S.srv.username : (r.employee?.name || '') === S.me.name);
   if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => c.name === S.me.contractor));
   return all;
