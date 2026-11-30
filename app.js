@@ -827,10 +827,20 @@ function renderRejected() {
       <div class="m" style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</div></div>${statusBadge('rejected')}</div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير مرفوضة. 👌</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
 }
+function approveAllFlow() {
+  const pend = visibleReports().filter(r => r.status === 'submitted').length;
+  if (!pend) { toast('مفيش تقارير مستنية اعتماد'); return; }
+  modal(`<h3>اعتماد جميع التقارير</h3><p>${pend} تقرير هيتعتمدوا ويظهروا في «التقفيل اليومي» حسب تاريخ ووردية كل تقرير.</p>
+    <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small" id="apGo">تأكيد الاعتماد</button></div>`);
+  $('#apGo').onclick = async () => {
+    try { const r = await api.call('POST', '/api/approve-all'); await api.refresh(); closeModal(); toast(`اتعتمد ${r.approved} تقرير · شوفهم في التقفيل اليومي`); render(); }
+    catch (e) { closeModal(); toast(e.message || 'حصل خطأ'); }
+  };
+}
 function renderList() {
   let list = visibleReports();
   if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
-  if (S.role === 'ops') list = list.filter(r => !r.dayClosed);
+  if (S.role === 'ops') list = list.filter(r => !r.dayClosed && (r.status === 'submitted' || r.status === 'rejected'));
   if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
   const pend = list.filter(r => r.status === 'submitted').length;
   const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
@@ -851,6 +861,7 @@ function renderList() {
       <div><h2 style="margin:0">التقارير <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
       <p class="hint" style="margin:2px 0 0">${S.role === 'ops' ? `بانتظار اعتمادك: <b style="color:#b8860b">${pend}</b> · بتتحدث لحظيًا` : 'بتتحدث لحظيًا على كل الأجهزة'}</p></div>
       <div style="display:flex;gap:6px">
+        ${(S.role === 'ops' || S.role === 'admin') ? '<button class="btn small" id="apAll">اعتماد جميع التقارير</button>' : ''}
         <button class="btn ghost small" id="exportBtn">تصدير</button>
         <button class="btn ghost small" id="refresh">تحديث</button>
       </div>
@@ -860,6 +871,7 @@ function renderList() {
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
   $$('[data-place]').forEach(b => b.onclick = () => { S.placeFilter = b.dataset.place; renderList(); });
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  if ($('#apAll')) $('#apAll').onclick = approveAllFlow;
   $('#refresh').onclick = () => { api.mode === 'local' ? api._emitLocal() : renderList(); toast('اتحدث'); };
   $('#exportBtn').onclick = () => exportModal(list);
 }
@@ -1513,26 +1525,33 @@ function renderDayClose() {
   const g = group(open);
   if (S.dcPlace && !g.cnt[S.dcPlace]) S.dcPlace = '';
   const shown = S.dcPlace ? open.filter(r => placeOf(r) === S.dcPlace) : open;
+  const dates = Array.from(new Set(open.map(r => r.date))).sort().reverse();
+  const shiftN = (s) => s === 'night' ? 'ليلي' : 'نهاري';
   view.innerHTML = `
     <div class="card">
       <h2 style="margin:0 0 6px">التقفيل اليومي <span class="pill" style="margin-inline-start:6px">${open.length}</span></h2>
-      <p class="hint" style="margin:0 0 10px">التقارير المعتمدة اللي لسه ما اتقفلتش، متقسمة حسب المكان.${pend ? ` <b style="color:#b8860b">فيه ${pend} تقرير لسه مستني اعتمادك وهيفضل في «التقارير».</b>` : ''}</p>
-      <button class="btn" id="dcClose" ${open.length ? '' : 'disabled'}>تقفيل اليوم</button>
+      <p class="hint" style="margin:0">التقارير اللي اعتمدتها وما اتقفلتش، متقسمة حسب تاريخ التقرير والوردية. كل يوم له زرار تقفيل. تقدر تقفل نفس اليوم أكتر من مرة كل ما تعتمد تقارير جديدة.${pend ? ` <b style="color:#b8860b">فيه ${pend} تقرير لسه مستني اعتمادك في «التقارير».</b>` : ''}</p>
     </div>
     ${open.length ? chipsHTML(g, open.length) : ''}
-    ${shown.map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش تقارير معتمدة مستنية التقفيل.</div></div>'}
-    <div class="card"><h2 style="margin:0 0 8px">الأيام المقفولة</h2>
+    ${dates.map(d => { const dl = shown.filter(r => r.date === d); if (!dl.length) return ''; const sh = ['night', 'day'].map(s => ({ s, n: dl.filter(r => detectShift(r.contractors, r.shift) === s).length })).filter(x => x.n).map(x => `${shiftN(x.s)} ${x.n}`).join(' · ');
+      return `<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>${fmtDate(d)}</b> <span class="pill">${open.filter(r => r.date === d).length}</span><div class="hint" style="margin:2px 0 0">${sh}</div></div>
+        <button class="btn small" data-dcclose="${esc(d)}">تقفيل يوم ${fmtDate(d)}</button></div>
+        <div style="margin-top:8px">${dl.map(r => reportCard(r)).join('')}</div></div>`; }).join('') || '<div class="card"><div class="empty">مفيش تقارير معتمدة مستنية التقفيل.</div></div>'}
+    <div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px"><h2 style="margin:0">الأيام المقفولة</h2>
+      <label class="btn small ghost" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">📅 تقويم <input type="date" id="dcCal" ${days.length ? `min="${days[days.length - 1]}" max="${days[0]}"` : ''} style="border:0;background:transparent;font:inherit"></label></div>
       ${days.length ? days.map(d => `<button class="btn ghost" style="display:block;width:100%;margin:0 0 6px;text-align:start" data-dcday="${esc(d)}">تقارير ${fmtDate(d)} <span class="pill">${all.filter(r => r.dayClosed === d).length}</span></button>`).join('') : '<div class="empty">مفيش أيام مقفولة لسه.</div>'}
     </div>`;
+  if ($('#dcCal')) $('#dcCal').onchange = (e) => { const v = e.target.value; if (!v) return; if (days.includes(v)) { S.dcDay = v; S.dcPlace = ''; renderDayClose(); } else toast('مفيش تقارير مقفولة في ' + fmtDate(v)); };
   $$('[data-dcday]').forEach(b => b.onclick = () => { S.dcDay = b.dataset.dcday; S.dcPlace = ''; renderDayClose(); });
-  if ($('#dcClose')) $('#dcClose').onclick = () => {
-    modal(`<h3>تقفيل اليوم</h3><p>${open.length} تقرير معتمد هيتنقلوا من «التقارير» لأرشيف اليوم ويتحفظوا تحت «تقارير ${fmtDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }))}».${pend ? `<br>الـ${pend} تقرير اللي لسه مستنيين الاعتماد هيفضلوا في «التقارير».` : ''}</p>
+  $$('[data-dcclose]').forEach(btn => btn.onclick = () => {
+    const d = btn.dataset.dcclose, n = open.filter(r => r.date === d).length;
+    modal(`<h3>تقفيل يوم ${fmtDate(d)}</h3><p>${n} تقرير معتمد بتاريخ ${fmtDate(d)} (كل الأماكن والورديات) هيتنقلوا لـ«تقارير ${fmtDate(d)}» في الأيام المقفولة. لو اعتمدت تقارير تانية بنفس التاريخ بعدين، تقفل اليوم تاني وهتنضم لنفس اليوم.${pend ? `<br>الـ${pend} تقرير المستنيين الاعتماد مش داخلين.` : ''}</p>
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small" id="dcGo">تأكيد التقفيل</button></div>`);
     $('#dcGo').onclick = async () => {
-      try { const r = await api.call('POST', '/api/close-day'); await api.refresh(); closeModal(); S.dcPlace = ''; toast(`اتقفل اليوم: ${r.count} تقرير`); renderDayClose(); }
+      try { const r = await api.call('POST', '/api/close-day', { date: d }); await api.refresh(); closeModal(); S.dcPlace = ''; toast(`اتقفل يوم ${fmtDate(d)}: ${r.count} تقرير`); renderDayClose(); }
       catch (e) { toast(e.message || 'حصل خطأ'); }
     };
-  };
+  });
   bind(renderDayClose);
 }
 function shiftGroups(list) {
