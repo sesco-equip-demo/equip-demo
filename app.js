@@ -1563,14 +1563,38 @@ function renderMine() {
   });
 }
 function renderStock() {
+  const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
   const sent = visibleReports().filter(r => r.status !== 'draft' && r.status !== 'rejected');
-  const groups = shiftGroups(sent);
+  if (S.stockRep) {
+    const r = sent.find(x => x.id === S.stockRep);
+    if (r) {
+      view.innerHTML = `<div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between">
+        <div><b>تقرير رقم ${r.seq}</b><div class="hint">${fmtDate(r.date)} · ${esc(placeOf(r))}</div></div>
+        <div style="display:flex;gap:6px"><button class="btn small gold" id="stPrint">طباعة</button><button class="btn small ghost" id="stBack">رجوع</button></div></div>
+        ${sheetHTML(r, 'ops')}`;
+      $('#stBack').onclick = () => { S.stockRep = ''; renderStock(); window.scrollTo(0, 0); };
+      $('#stPrint').onclick = () => printReport(r);
+      window.scrollTo(0, 0);
+      return;
+    }
+    S.stockRep = '';
+  }
+  const pc = {}; sent.forEach(r => { const k = placeOf(r); pc[k] = (pc[k] || 0) + 1; });
+  const pls = Object.keys(pc).sort((a, b) => pc[b] - pc[a] || a.localeCompare(b, 'ar'));
+  if (S.stockPlace && !pc[S.stockPlace]) S.stockPlace = '';
+  const list = S.stockPlace ? sent.filter(r => placeOf(r) === S.stockPlace) : sent;
+  const groups = shiftGroups(list);
   view.innerHTML = `
-    <div class="card"><h2 style="margin:0 0 6px">المخزون <span class="pill" style="margin-inline-start:6px">${sent.length}</span></h2>
-      <p class="hint" style="margin:0">نسختك من كل التقارير اللي بعتّها للتشغيل، مرتبة باليوم والوردية. للرجوع إليها بس.</p></div>
+    <div class="card"><h2 style="margin:0 0 6px">المخزون <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
+      <p class="hint" style="margin:0">نسختك من كل التقارير اللي بعتّها للتشغيل. اختار المكان، واضغط على التقرير يفتح صفحة التقرير كاملة تصوّرها وتبعتها.</p></div>
+    ${pls.length ? `<div class="card" style="padding:10px"><div style="display:flex;flex-wrap:wrap;gap:6px">
+      <button class="btn small ${S.stockPlace ? 'ghost' : 'gold'}" data-stplace="">الكل (${sent.length})</button>
+      ${pls.map(pl => `<button class="btn small ${S.stockPlace === pl ? 'gold' : 'ghost'}" data-stplace="${esc(pl)}">${esc(pl)} (${pc[pl]})</button>`).join('')}
+    </div></div>` : ''}
     ${groups.length ? groups.map(g => `<div class="card"><b>${fmtDate(g.date)} · ${shiftName(g.shift)} <span class="pill">${g.reps.length}</span></b>
       <div style="margin-top:8px">${g.reps.map(r => reportCard(r)).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">لسه ما بعتّش تقارير.</div></div>'}`;
-  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  $$('[data-stplace]').forEach(b => b.onclick = () => { S.stockPlace = b.dataset.stplace; renderStock(); });
+  $$('[data-rep]').forEach(n => n.onclick = () => { S.stockRep = n.dataset.rep; renderStock(); });
 }
 function renderOpsMonth(month, back) {
   const months = Array.from(new Set((S.reports || []).map(monthOf).filter(Boolean))).sort().reverse();
@@ -1952,6 +1976,7 @@ $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('.tab');
   if (!b || b.hidden) return;
   S.tab = b.dataset.tab;
+  S.stockRep = '';
   if (S.tab === 'equip') S.eqView = null;
   render();
 });
