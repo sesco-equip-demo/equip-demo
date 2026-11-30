@@ -349,15 +349,26 @@ async function api(req, res, url) {
   }
   if (p === '/api/close-day' && m === 'POST') {
     if (role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
-    const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+    const b = await readBody(req);
+    const day = String(b.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return json(res, 400, { error: 'تاريخ غلط' });
     let n = 0;
     for (const row of db.prepare("SELECT * FROM reports WHERE status='confirmed'").all()) {
       const body = JSON.parse(row.body);
-      if (body.dayClosed) continue;
-      body.dayClosed = day; body.dayClosedBy = ses.username;
+      if (body.dayClosed || body.date !== day) continue;
+      body.dayClosed = day; body.dayClosedBy = ses.username; body.dayClosedAt = new Date().toISOString();
       db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(body), new Date().toISOString(), row.id); n++;
     }
     audit(ses.username, 'day.close', day + ':' + n); pushEvent('reports'); return json(res, 200, { ok: true, day, count: n });
+  }
+  if (p === '/api/approve-all' && m === 'POST') {
+    if (role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+    let n = 0; const now = new Date().toISOString();
+    for (const row of db.prepare("SELECT * FROM reports WHERE status='submitted'").all()) {
+      const body = JSON.parse(row.body); delete body.rejectReason;
+      db.prepare("UPDATE reports SET status='confirmed', body=?, updated_at=? WHERE id=?").run(JSON.stringify(body), now, row.id); n++;
+    }
+    audit(ses.username, 'approve.all', n); pushEvent('reports'); return json(res, 200, { ok: true, approved: n });
   }
   if (p === '/api/close-month' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
