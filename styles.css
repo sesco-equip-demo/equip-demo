@@ -295,3 +295,7 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
   .sheet th,.sheet td{padding:5px 1px !important}
   .sheet td{height:30px !important}
 }
+
+.sheet .kv{grid-template-columns:repeat(2,1fr)}
+.sheet .kv.kv3{grid-template-columns:repeat(3,1fr);margin-top:8px}
+@media screen and (max-width:780px){.sheet .kv.kv3{grid-template-columns:1fr}}
