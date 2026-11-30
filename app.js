@@ -815,6 +815,7 @@ function renderRejected() {
 function renderList() {
   let list = visibleReports();
   if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
+  if (S.role === 'ops') list = list.filter(r => !r.dayClosed);
   if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
   const pend = list.filter(r => r.status === 'submitted').length;
   const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
@@ -1455,6 +1456,66 @@ function renderStatements(month, only) {
   $('#stCsv').onclick = () => { download(`contractor-statements-${month}.csv`, statementsCSV(list, month), 'text/csv;charset=utf-8'); toast('نزل ملف الإكسيل'); };
   $('#stBack').onclick = () => { S.tab = 'close'; render(); };
 }
+function renderDayClose() {
+  const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
+  const all = visibleReports().filter(r => r.status !== 'canceled');
+  const day = S.dcDay || '';
+  const days = Array.from(new Set(all.filter(r => r.dayClosed).map(r => r.dayClosed))).sort().reverse();
+  const group = (list) => {
+    const cnt = {}; list.forEach(r => { const k = placeOf(r); cnt[k] = (cnt[k] || 0) + 1; });
+    return { cnt, places: Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a] || a.localeCompare(b, 'ar')) };
+  };
+  const chipsHTML = (g, total) => `<div class="card" style="padding:10px"><div style="display:flex;flex-wrap:wrap;gap:6px">
+      <button class="btn small ${S.dcPlace ? 'ghost' : 'gold'}" data-dcplace="">الكل (${total})</button>
+      ${g.places.map(pl => `<button class="btn small ${S.dcPlace === pl ? 'gold' : 'ghost'}" data-dcplace="${esc(pl)}">${esc(pl)} (${g.cnt[pl]})</button>`).join('')}
+    </div></div>`;
+  const bind = (again) => {
+    $$('[data-dcplace]').forEach(b => b.onclick = () => { S.dcPlace = b.dataset.dcplace; again(); });
+    $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  };
+  if (day) {
+    const dl = all.filter(r => r.dayClosed === day).sort((x, y) => x.seq - y.seq);
+    const g = group(dl);
+    if (S.dcPlace && !g.cnt[S.dcPlace]) S.dcPlace = '';
+    const shown = S.dcPlace ? dl.filter(r => placeOf(r) === S.dcPlace) : dl;
+    view.innerHTML = `
+      <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <h2 style="margin:0">تقارير ${fmtDate(day)} <span class="pill" style="margin-inline-start:6px">${dl.length}</span></h2>
+        <button class="btn small ghost" id="dcBack">رجوع</button>
+      </div>
+      ${chipsHTML(g, dl.length)}
+      ${shown.map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش تقارير.</div></div>'}`;
+    $('#dcBack').onclick = () => { S.dcDay = ''; S.dcPlace = ''; renderDayClose(); };
+    bind(renderDayClose);
+    return;
+  }
+  const open = all.filter(r => r.status === 'confirmed' && !r.dayClosed).sort((x, y) => x.seq - y.seq);
+  const pend = all.filter(r => r.status === 'submitted').length;
+  const g = group(open);
+  if (S.dcPlace && !g.cnt[S.dcPlace]) S.dcPlace = '';
+  const shown = S.dcPlace ? open.filter(r => placeOf(r) === S.dcPlace) : open;
+  view.innerHTML = `
+    <div class="card">
+      <h2 style="margin:0 0 6px">التقفيل اليومي <span class="pill" style="margin-inline-start:6px">${open.length}</span></h2>
+      <p class="hint" style="margin:0 0 10px">التقارير المعتمدة اللي لسه ما اتقفلتش، متقسمة حسب المكان.${pend ? ` <b style="color:#b8860b">فيه ${pend} تقرير لسه مستني اعتمادك وهيفضل في «التقارير».</b>` : ''}</p>
+      <button class="btn" id="dcClose" ${open.length ? '' : 'disabled'}>تقفيل اليوم</button>
+    </div>
+    ${open.length ? chipsHTML(g, open.length) : ''}
+    ${shown.map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش تقارير معتمدة مستنية التقفيل.</div></div>'}
+    <div class="card"><h2 style="margin:0 0 8px">الأيام المقفولة</h2>
+      ${days.length ? days.map(d => `<button class="btn ghost" style="display:block;width:100%;margin:0 0 6px;text-align:start" data-dcday="${esc(d)}">تقارير ${fmtDate(d)} <span class="pill">${all.filter(r => r.dayClosed === d).length}</span></button>`).join('') : '<div class="empty">مفيش أيام مقفولة لسه.</div>'}
+    </div>`;
+  $$('[data-dcday]').forEach(b => b.onclick = () => { S.dcDay = b.dataset.dcday; S.dcPlace = ''; renderDayClose(); });
+  if ($('#dcClose')) $('#dcClose').onclick = () => {
+    modal(`<h3>تقفيل اليوم</h3><p>${open.length} تقرير معتمد هيتنقلوا من «التقارير» لأرشيف اليوم ويتحفظوا تحت «تقارير ${fmtDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }))}».${pend ? `<br>الـ${pend} تقرير اللي لسه مستنيين الاعتماد هيفضلوا في «التقارير».` : ''}</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small" id="dcGo">تأكيد التقفيل</button></div>`);
+    $('#dcGo').onclick = async () => {
+      try { const r = await api.call('POST', '/api/close-day'); await api.refresh(); closeModal(); S.dcPlace = ''; toast(`اتقفل اليوم: ${r.count} تقرير`); renderDayClose(); }
+      catch (e) { toast(e.message || 'حصل خطأ'); }
+    };
+  };
+  bind(renderDayClose);
+}
 function renderOpsMonth(month, back) {
   const months = Array.from(new Set((S.reports || []).map(monthOf).filter(Boolean))).sort().reverse();
   month = month || S.opsMonth || months[0] || todayISO().slice(0, 7); S.opsMonth = month;
@@ -1803,6 +1864,7 @@ function render() {
   else if (S.tab === 'rejected') { if (S.role === 'employee') renderRejected(); else renderList(); }
   else if (S.tab === 'prices' || S.tab === 'equip') renderEquip();
   else if (S.tab === 'health') renderHealth(false);
+  else if (S.tab === 'dayclose') { if (S.role === 'ops' || S.role === 'admin') renderDayClose(); else renderForm(); }
   else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
   else if (S.tab === 'vault') renderVault();
