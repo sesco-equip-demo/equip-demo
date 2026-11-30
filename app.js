@@ -10,6 +10,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 const num = (v) => { const n = parseFloat(String(v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; };
 const fmt = (n) => (Math.round(n * 10) / 10).toLocaleString('en-US');
 const todayISO = () => { const d = new Date(); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
+/* تاريخ التقرير = تاريخ بداية الوردية: قبل ٧ الصبح لسه في وردية الليل اللي بدأت امبارح */
+const shiftDayISO = () => { const d = new Date(); if (d.getHours() < 7) d.setDate(d.getDate() - 1); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
 const fmtDate = (iso) => { if (!iso) return ''; const [y,m,d] = iso.split('-'); return `${d}/${m}/${y}`; };
 
 function toast(msg, ms = 3200) {
@@ -418,7 +420,7 @@ function totalsOf(rep) {
 function newRow() { return { type: '', code: '', start: '', end: '', stop: '', work: '', wait: '', discH: '', discCash: '', note: '' }; }
 function newDraft() {
   return {
-    date: todayISO(), shift: 'day', shiftStart: '', shiftEnd: '', equipCount: '', place: '', client: '', cargo: '',
+    date: shiftDayISO(), shift: 'day', shiftStart: '', shiftEnd: '', equipCount: '', place: '', client: '', cargo: '',
     contractors: [{ name: '', rows: [newRow()] }],
     notes: '', supervisor: '',
     employeeName: (S.role === 'employee' && S.srv) ? '' : (S.me.name || ''), employeePhone: (S.role === 'employee' && S.srv) ? '' : (S.me.phone || ''), signature: ''
