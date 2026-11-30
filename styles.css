@@ -162,6 +162,10 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 .sheet table{width:100%;border-collapse:collapse;font-size:9pt;margin-top:4px}
 .sheet th,.sheet td{border:1px solid #333;padding:3px 4px;text-align:center}
 .sheet th{background:#eee;font-weight:700}
+.sheet th{white-space:nowrap}
+.sheet td{word-break:normal}
+.sheet .tblwrap{overflow-x:auto}
+@media screen{ .sheet table{min-width:780px;font-size:11pt} .sheet th,.sheet td{padding:10px 8px} .sheet td{height:40px} }
 .sheet tfoot td{font-weight:700;background:#f6f6f6}
 .sheet .notes{margin-top:8px;font-size:9.5pt;border:1px solid #333;padding:6px;min-height:34px}
 .sheet .foot{display:flex;justify-content:space-between;gap:12px;margin-top:14px;font-size:10pt}
@@ -175,6 +179,7 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
   main{padding:0; max-width:none}
   .sheet{box-shadow:none;margin:0;width:auto;min-height:auto;padding:10mm 9mm;page-break-after:always}
   .sheet:last-child{page-break-after:auto}
+  .sheet table{font-size:8.5pt} .sheet th,.sheet td{padding:4px 3px}
 }
 
 [hidden]{display:none !important}
