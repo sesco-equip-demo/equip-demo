@@ -626,10 +626,10 @@ function equipmentCard(r, ci, ri) {
         <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" value="${esc(r.code)}" placeholder="مثال: 10"></div>
         <div class="field"><label>بداية التشغيل</label><input data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}" placeholder="مثال: ٨ ص"></div>
         <div class="field"><label>نهاية التشغيل</label><input data-k="c.${ci}.r.${ri}.end" value="${esc(r.end)}" placeholder="مثال: ٧ م"></div>
-        <div class="field"><label>التوقف (ساعة)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.stop" value="${esc(r.stop)}" placeholder="0"></div>
         <div class="field"><label>ساعات الانتظار</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.wait" value="${esc(r.wait)}" placeholder="0"></div>
         <div class="field"><label>خصم ساعات</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discH" value="${esc(r.discH)}" placeholder="0"></div>
         <div class="field"><label>خصم نقدي (جنيه)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discCash" value="${esc(r.discCash)}" placeholder="0"></div>
+        <div class="field"><label>التوقف (ساعة)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.stop" value="${esc(r.stop)}" placeholder="0"></div>
         <div class="field"><label>ملاحظة المعدة</label><input data-k="c.${ci}.r.${ri}.note" value="${esc(r.note)}" placeholder="اختياري"></div>
       </div>
       <div class="tot"><span class="pill">صافي ساعات العمل: <b>${fmt(h.work)}</b></span>${(r.start||r.end)&&(parseTime(r.start)==null||parseTime(r.end)==null)?'<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>':''}<span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
@@ -937,8 +937,8 @@ function sheetHTML(rep, copy) {
   const money = copy === 'accounting';
   const equipCount = (rep.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
   const cols = money
-    ? ['#', 'نوع المعدة', 'الكود', 'من', 'إلى', 'توقف', 'ساعات العمل', 'انتظار', 'خصم', 'سعر الساعة', 'المستحق', 'ملاحظة']
-    : ['#', 'نوع المعدة', 'الكود', 'من', 'إلى', 'توقف', 'ساعات العمل', 'انتظار', 'خصم', 'ملاحظة'];
+    ? ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'سعر الساعة', 'المستحق', 'ملاحظات']
+    : ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'ملاحظات'];
   let i = 0;
   const body = (rep.contractors || []).map((c) => `
     <div style="margin-top:6px;font-size:10pt;font-weight:700">المقاول: ${esc(c.name || '—')}</div>
@@ -948,8 +948,8 @@ function sheetHTML(rep, copy) {
       ${(c.rows || []).map(r => {
         i++;
         const cc = rowCalc(r);
-        const cells = [`${i}`, esc(eqName(r)), esc(r.code), esc(r.start || '—'), esc(r.end || '—'), fmt(num(r.stop)),
-          fmt(cc.work), fmt(cc.wait), fmt(cc.discH)];
+        const cells = [`${i}`, esc(eqName(r)), esc(r.code), esc(r.start || '—'), esc(r.end || '—'),
+          fmt(cc.wait), fmt(cc.work), fmt(cc.discH), fmt(num(r.discCash)), fmt(num(r.stop))];
         if (money) cells.push(fmt(cc.rate.work), fmt(Math.round(cc.money)));
         cells.push(esc(r.note || ''));
         return `<tr>${cells.map(v => `<td>${v}</td>`).join('')}</tr>`;
