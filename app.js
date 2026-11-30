@@ -826,8 +826,9 @@ function renderRejected() {
     ${list.length ? list.map(r => `<div class="rep" data-rep="${r.id}" style="border-inline-start:5px solid #d92d20">
       <div class="seq">#${r.seq}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div>
       <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div>
-      <div class="m" style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</div></div>${statusBadge('rejected')}</div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير مرفوضة. 👌</div></div>'}`;
+      <div class="m" style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</div></div>${statusBadge('rejected')}</div>${editBtn(r)}`).join('') : '<div class="card"><div class="empty">مفيش تقارير مرفوضة. 👌</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
 }
 function approveAllFlow() {
   const pend = visibleReports().filter(r => r.status === 'submitted').length;
@@ -869,7 +870,7 @@ function renderList() {
       </div>
     </div>
     ${chips}
-    ${list.length ? list.map(r => reportCard(r)).join('') : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
+    ${list.length ? ((S.role === 'ops' || S.role === 'admin') && list.some(r => r.resubmitted && r.status === 'submitted') ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${list.filter(r => r.resubmitted && r.status === 'submitted').length}</span><div class="hint" style="margin:2px 0 0">تقارير اترفضت وعدّلها الموظف وبعتها تاني.</div></div>${list.filter(r => r.resubmitted && r.status === 'submitted').map(r => reportCard(r)).join('')}<div class="card" style="padding:10px"><b>باقي التقارير</b></div>${list.filter(r => !(r.resubmitted && r.status === 'submitted')).map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش غيرها.</div></div>'}` : list.map(r => reportCard(r)).join('')) : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
   $$('[data-place]').forEach(b => b.onclick = () => { S.placeFilter = b.dataset.place; renderList(); });
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
@@ -1562,6 +1563,17 @@ function shiftGroups(list) {
   return Object.keys(m).sort().reverse().map(k => { const [date, shift] = k.split('|'); return { key: k, date, shift, reps: m[k].sort((x, y) => x.seq - y.seq) }; });
 }
 const shiftName = (s) => s === 'night' ? 'وردية ليلية' : 'وردية نهارية';
+function startEdit(id) {
+  const r = (S.reports || []).find(x => x.id === id); if (!r) return;
+  S.draft = {
+    editingId: r.id, editingSeq: r.seq, editingStatus: r.status, rejectReason: r.rejectReason || '',
+    date: r.date, shift: r.shift, shiftStart: r.shiftStart || '', shiftEnd: r.shiftEnd || '', place: r.place, client: r.client, cargo: r.cargo, equipCount: r.equipCount || '', supervisor: r.supervisor,
+    contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x, work: '' })) })),
+    notes: r.notes, employeeName: r.employee?.name || '', employeePhone: r.employee?.phone || '', signature: r.signature || ''
+  };
+  S.tab = 'new'; closeModal(); renderChrome(); render(); window.scrollTo(0, 0);
+}
+const editBtn = (r) => `<button class="btn small gold" data-startedit="${r.id}" style="margin:-4px 0 10px;width:100%">تعديل التقرير</button>`;
 function renderMine() {
   const drafts = visibleReports().filter(r => r.status === 'draft');
   const groups = shiftGroups(drafts);
@@ -1571,8 +1583,9 @@ function renderMine() {
     ${groups.length ? groups.map(g => `<div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${fmtDate(g.date)} · ${shiftName(g.shift)} <span class="pill">${g.reps.length}</span></b>
       <button class="btn small" data-closeshift="${g.key}">تقفيل الوردية</button></div>
-      <div style="margin-top:8px">${g.reps.map(r => reportCard(r)).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير محفوظة. التقرير اللي تسلّمه هيظهر هنا لحد ما تقفل الوردية.</div></div>'}`;
+      <div style="margin-top:8px">${g.reps.map(r => reportCard(r) + editBtn(r)).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير محفوظة. التقرير اللي تسلّمه هيظهر هنا لحد ما تقفل الوردية.</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
   $$('[data-closeshift]').forEach(b => b.onclick = () => {
     const g = groups.find(x => x.key === b.dataset.closeshift); if (!g) return;
     modal(`<h3>تقفيل الوردية</h3><p>${g.reps.length} تقرير (${fmtDate(g.date)} · ${shiftName(g.shift)}) هيتبعتوا للتشغيل، وبعدها ما تقدرش تعدّل فيهم. نسختك هتتحفظ في «المخزون».</p>
