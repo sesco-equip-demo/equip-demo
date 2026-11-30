@@ -299,3 +299,14 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
 .sheet .kv{grid-template-columns:repeat(2,1fr)}
 .sheet .kv.kv3{grid-template-columns:repeat(3,1fr);margin-top:8px}
 @media screen and (max-width:780px){.sheet .kv.kv3{grid-template-columns:1fr}}
+
+/* tablet/narrow screens: whole sheet and table fit the screen width */
+@media screen and (max-width: 1100px){
+  main{overflow-x:visible}
+  .sheet{width:100% !important;max-width:100%;min-height:auto;padding:14px;box-sizing:border-box}
+  .sheet .tblwrap{overflow-x:visible}
+  .sheet table{min-width:0 !important;width:100%;font-size:8pt !important}
+  .sheet th{white-space:normal;font-size:7.5pt;line-height:1.2}
+  .sheet th,.sheet td{padding:6px 2px !important}
+  .sheet td{height:34px !important}
+}
