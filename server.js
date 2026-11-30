@@ -311,6 +311,18 @@ async function api(req, res, url) {
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
 
+  if (p === '/api/close-day' && m === 'POST') {
+    if (role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+    let n = 0;
+    for (const row of db.prepare("SELECT * FROM reports WHERE status='confirmed'").all()) {
+      const body = JSON.parse(row.body);
+      if (body.dayClosed) continue;
+      body.dayClosed = day; body.dayClosedBy = ses.username;
+      db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(body), new Date().toISOString(), row.id); n++;
+    }
+    audit(ses.username, 'day.close', day + ':' + n); pushEvent('reports'); return json(res, 200, { ok: true, day, count: n });
+  }
   if (p === '/api/close-month' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
