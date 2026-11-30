@@ -421,7 +421,7 @@ function newDraft() {
     date: todayISO(), shift: 'day', shiftStart: '', shiftEnd: '', place: '', client: '', cargo: '',
     contractors: [{ name: '', rows: [newRow()] }],
     notes: '', supervisor: '',
-    employeeName: S.me.name || '', employeePhone: S.me.phone || '', signature: ''
+    employeeName: (S.role === 'employee' && S.srv) ? '' : (S.me.name || ''), employeePhone: (S.role === 'employee' && S.srv) ? '' : (S.me.phone || ''), signature: ''
   };
 }
 function setPath(obj, path, val) {
@@ -757,7 +757,7 @@ function closedList() { try { return JSON.parse(localStorage.getItem('eq_closed'
 function isArchived(r) { return api.mode === 'server' ? !!r.archived : closedList().includes(monthOf(r)); }
 function visibleReports() {
   const all = (S.reports || []).filter(r => !isArchived(r));
-  if (S.role === 'employee') return all.filter(r => (r.employee?.name || '') === S.me.name || r.createdBy === (S.srv && S.srv.username));
+  if (S.role === 'employee') return all.filter(r => S.srv ? r.createdBy === S.srv.username : (r.employee?.name || '') === S.me.name);
   if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => c.name === S.me.contractor));
   return all;
 }
@@ -1328,7 +1328,8 @@ function applySrvSession(me) {
   S.srv = me; S.role = me.role;
   localStorage.setItem('eq_role', me.role);
   const saved = JSON.parse(localStorage.getItem('eq_me') || '{}');
-  if (me.role === 'employee' || me.role === 'contractor') { S.me = saved.srvUser === me.username ? saved : {}; }
+  if (me.role === 'employee') { S.me = { name: me.name || me.username, phone: '', contractor: '', srvUser: me.username }; }
+  else if (me.role === 'contractor') { S.me = saved.srvUser === me.username ? saved : {}; }
   else S.me = { name: me.name || me.username, phone: '', contractor: '', srvUser: me.username };
   S.tab = me.role === 'admin' ? 'admin' : (me.role === 'employee' ? 'new' : 'list');
   S.draft = newDraft();
