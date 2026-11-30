@@ -1575,7 +1575,12 @@ function renderStock() {
 function renderOpsMonth(month, back) {
   const months = Array.from(new Set((S.reports || []).map(monthOf).filter(Boolean))).sort().reverse();
   month = month || S.opsMonth || months[0] || todayISO().slice(0, 7); S.opsMonth = month;
-  const reps = visibleReports().filter(r => monthOf(r) === month && r.status !== 'canceled').sort((x, y) => x.seq - y.seq);
+  const monthReps = visibleReports().filter(r => monthOf(r) === month && r.status !== 'canceled').sort((x, y) => x.seq - y.seq);
+  const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
+  const pc = {}; monthReps.forEach(r => { const k = placeOf(r); pc[k] = (pc[k] || 0) + 1; });
+  const pls = Object.keys(pc).sort((a, b) => pc[b] - pc[a] || a.localeCompare(b, 'ar'));
+  if (S.omPlace && !pc[S.omPlace]) S.omPlace = '';
+  const reps = S.omPlace ? monthReps.filter(r => placeOf(r) === S.omPlace) : monthReps;
   view.innerHTML = `
     <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
       <div><b>تقرير التشغيل الشهري — ${monthLabel(month)}</b><div class="hint">${reps.length} تقرير · بدون أسعار · A4</div></div>
@@ -1585,9 +1590,14 @@ function renderOpsMonth(month, back) {
         ${back ? '<button class="btn small ghost" id="omBack">رجوع</button>' : ''}
       </div>
     </div>
+    ${pls.length ? `<div class="card noprint" style="padding:10px"><div style="display:flex;flex-wrap:wrap;gap:6px">
+      <button class="btn small ${S.omPlace ? 'ghost' : 'gold'}" data-omplace="">الكل (${monthReps.length})</button>
+      ${pls.map(pl => `<button class="btn small ${S.omPlace === pl ? 'gold' : 'ghost'}" data-omplace="${esc(pl)}">${esc(pl)} (${pc[pl]})</button>`).join('')}
+    </div></div>` : ''}
     <div class="card noprint"><div class="hint">اضغط «تحميل PDF» واختار «حفظ كـ PDF» من نافذة الطباعة، واحتفظ بالملف. التقارير القديمة بترجعلها من الملف ده.</div></div>
     ${reps.length ? reps.map(r => sheetHTML(r, 'ops')).join('') : '<div class="card"><div class="empty">مفيش تقارير في الشهر ده.</div></div>'}`;
-  $('#omSel').onchange = (e) => renderOpsMonth(e.target.value, back);
+  $('#omSel').onchange = (e) => { S.omPlace = ''; renderOpsMonth(e.target.value, back); };
+  $$('[data-omplace]').forEach(b => b.onclick = () => { S.omPlace = b.dataset.omplace; renderOpsMonth(month, back); });
   $('#omPdf').onclick = () => { const t = document.title; document.title = `ops-report-${month}`; window.print(); document.title = t; };
   if (back) $('#omBack').onclick = () => { S.tab = 'close'; render(); };
 }
