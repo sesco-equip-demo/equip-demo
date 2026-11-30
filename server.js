@@ -255,8 +255,8 @@ async function api(req, res, url) {
 
   if (p === '/api/reports' && m === 'GET') {
     const cs = closedSet();
-    let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT 5000').all().map(x => reportOut(x, role, cs));
-    if (role !== 'admin') rows = rows.filter(x => !x.archived);
+    let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs));
+    if (role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived);
     if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username);
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
     return json(res, 200, rows);
