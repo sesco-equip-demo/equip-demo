@@ -258,7 +258,7 @@ async function api(req, res, url) {
     let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs));
     if (role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived);
     rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
-    if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && !x.archived);
+    if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && !x.archived && !x.opsMonthClosed);
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
     return json(res, 200, rows);
   }
@@ -330,6 +330,22 @@ async function api(req, res, url) {
       db.prepare("UPDATE reports SET status='submitted', body=?, updated_at=? WHERE id=?").run(JSON.stringify(body), now, id); n++;
     }
     audit(ses.username, 'shift.close', n); pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+  }
+  if (p === '/api/ops-close-month' && m === 'POST') {
+    if (role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+    const b = await readBody(req);
+    if (!/^\d{4}-\d{2}$/.test(String(b.month))) return json(res, 400, { error: 'شهر غلط' });
+    const rows = db.prepare('SELECT * FROM reports').all().filter(x => x.status !== 'draft' && monthOf(JSON.parse(x.body).date) === b.month);
+    const open = rows.filter(x => x.status === 'submitted' || x.status === 'rejected').length;
+    if (open) return json(res, 409, { error: `فيه ${open} تقرير لسه مستني اعتماد أو مرفوض. خلّصهم الأول وبعدها قفّل الشهر.`, open });
+    let n = 0;
+    for (const row of rows) {
+      const body = JSON.parse(row.body);
+      if (body.opsMonthClosed) continue;
+      body.opsMonthClosed = true; if (!body.dayClosed && row.status === 'confirmed') body.dayClosed = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+      db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(body), new Date().toISOString(), row.id); n++;
+    }
+    audit(ses.username, 'ops.month.close', b.month + ':' + n); pushEvent('reports'); return json(res, 200, { ok: true, count: n });
   }
   if (p === '/api/close-day' && m === 'POST') {
     if (role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
