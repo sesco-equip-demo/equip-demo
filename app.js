@@ -1477,7 +1477,7 @@ function renderStatements(month, only) {
 }
 function renderDayClose() {
   const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
-  const all = visibleReports().filter(r => r.status !== 'canceled');
+  const all = visibleReports().filter(r => r.status !== 'canceled' && !r.opsMonthClosed);
   const day = S.dcDay || '';
   const days = Array.from(new Set(all.filter(r => r.dayClosed).map(r => r.dayClosed))).sort().reverse();
   const group = (list) => {
@@ -1587,6 +1587,7 @@ function renderOpsMonth(month, back) {
       <div style="display:flex;gap:6px;align-items:center">
         <select id="omSel">${(months.length ? months : [month]).map(x => `<option value="${x}" ${x === month ? 'selected' : ''}>${monthLabel(x)}</option>`).join('')}</select>
         <button class="btn small gold" id="omPdf">تحميل PDF</button>
+        <button class="btn small" id="omClose" ${monthReps.length && monthReps.every(r => r.opsMonthClosed) ? 'disabled' : ''}>${monthReps.length && monthReps.every(r => r.opsMonthClosed) ? 'الشهر مقفول' : 'تقفيل الشهر'}</button>
         ${back ? '<button class="btn small ghost" id="omBack">رجوع</button>' : ''}
       </div>
     </div>
@@ -1596,6 +1597,14 @@ function renderOpsMonth(month, back) {
     </div></div>` : ''}
     <div class="card noprint"><div class="hint">اضغط «تحميل PDF» واختار «حفظ كـ PDF» من نافذة الطباعة، واحتفظ بالملف. التقارير القديمة بترجعلها من الملف ده.</div></div>
     ${reps.length ? reps.map(r => sheetHTML(r, 'ops')).join('') : '<div class="card"><div class="empty">مفيش تقارير في الشهر ده.</div></div>'}`;
+  if ($('#omClose')) $('#omClose').onclick = () => {
+    modal(`<h3>تقفيل شهر ${monthLabel(month)}</h3><p>الأيام المقفولة بتاعة الشهر ده هتتمسح من «التقفيل اليومي» وتفضل موجودة في تقرير الشهر هنا. وكمان نسخ الموظفين في «المخزون» للشهر ده هتتمسح. لازم كل التقارير تكون معتمدة الأول.</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small danger" id="omGo">تأكيد تقفيل الشهر</button></div>`);
+    $('#omGo').onclick = async () => {
+      try { const r = await api.call('POST', '/api/ops-close-month', { month }); await api.refresh(); closeModal(); toast(`اتقفل الشهر · ${r.count} تقرير`); renderOpsMonth(month, back); }
+      catch (e) { closeModal(); toast(e.message || 'حصل خطأ', 6000); }
+    };
+  };
   $('#omSel').onchange = (e) => { S.omPlace = ''; renderOpsMonth(e.target.value, back); };
   $$('[data-omplace]').forEach(b => b.onclick = () => { S.omPlace = b.dataset.omplace; renderOpsMonth(month, back); });
   $('#omPdf').onclick = () => { const t = document.title; document.title = `ops-report-${month}`; window.print(); document.title = t; };
