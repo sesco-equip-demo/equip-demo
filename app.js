@@ -437,7 +437,7 @@ function setPath(obj, path, val) {
 const shiftLabel = (r) => {
   const base = r.shift === 'night' ? 'ليلي' : 'نهاري';
   if (r.shiftStart || r.shiftEnd) return `${base} (${r.shiftStart || '؟'} – ${r.shiftEnd || '؟'})`;
-  return r.shift === 'night' ? 'ليلي (٨م – ٨ص)' : 'نهاري (٨ص – ٨م)'; /* تقارير قديمة */
+  return base;
 };
 
 /* ================= entry ================= */
@@ -529,12 +529,11 @@ function renderForm() {
             <button data-shift="night" class="${d.shift === 'night' ? 'on' : ''}">ليلي</button>
           </div>
         </div>
-        <div class="field"><label>بداية الوردية (اكتبها بإيدك)</label><input data-k="shiftStart" value="${esc(d.shiftStart || '')}" placeholder="مثال: ٨ ص"></div>
-        <div class="field"><label>نهاية الوردية (اكتبها بإيدك)</label><input data-k="shiftEnd" value="${esc(d.shiftEnd || '')}" placeholder="مثال: ٧ م"></div>
-        <div class="field"><label>المكان / اسم الباخرة</label><input data-k="place" value="${esc(d.place)}" placeholder="مثال: رصيف ٤ – الباخرة ..."></div>
+        <div class="field"><label>اسم الباخرة / مكان العمل</label><input data-k="place" value="${esc(d.place)}" placeholder="مثال: رصيف ٤ – الباخرة ..."></div>
         <div class="field"><label>العميل</label><input data-k="client" value="${esc(d.client)}" placeholder="اسم العميل"></div>
         <div class="field"><label>نوع البضاعة</label><input data-k="cargo" value="${esc(d.cargo)}" placeholder="خردة / حبوب / يوريا..."></div>
         <div class="field"><label>مشرف الوردية</label><input data-k="supervisor" value="${esc(d.supervisor)}" placeholder="اسم المشرف"></div>
+        <div class="field"><label>عدد المعدات (تلقائي)</label><input id="eqCountHdr" value="0" readonly style="background:#f2f4f7;font-weight:800"></div>
       </div>
     </div>
 
@@ -576,6 +575,7 @@ function renderForm() {
     let w = 0, h = 0;
     rows.forEach(r => { const c = rowCalc(r); w += c.work; h += c.wait; });
     $('#sumTxt').textContent = `${fmt(w)} · ${fmt(h)}`;
+    const ec = $('#eqCountHdr'); if (ec) ec.value = String(rows.filter(r => r.type || r.code || r.eqId).length);
   };
   recalc();
   $$('[data-shift]').forEach(b => b.onclick = () => { d.shift = b.dataset.shift; renderForm(); });
