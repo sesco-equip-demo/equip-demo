@@ -1019,18 +1019,21 @@ function sheetHTML(rep, copy) {
       </div>
     </div>
     <div class="kv">
+      <div><b>اسم الباخرة / مكان العمل:</b> ${esc(rep.place || '—')}</div>
       <div><b>العميل:</b> ${esc(rep.client || '—')}</div>
       <div><b>نوع البضاعة:</b> ${esc(rep.cargo || '—')}</div>
       <div><b>عدد المعدات:</b> ${esc(rep.equipCount || '') || equipCount}</div>
-      <div><b>مشرف الوردية:</b> ${esc(rep.supervisor || '—')}</div>
-      <div><b>الموظف:</b> ${esc(rep.employee?.name || '—')}</div>
-      <div><b>التليفون:</b> ${esc(rep.employee?.phone || '—')}</div>
     </div>
     ${body}
     <div class="notes"><b>ملاحظات:</b> ${esc(rep.notes || '')}</div>
+    <div class="kv kv3">
+      <div><b>اسم الموظف:</b> ${esc(rep.employee?.name || '—')}</div>
+      <div><b>رقم التليفون:</b> ${esc(rep.employee?.phone || '—')}</div>
+      <div><b>مشرف الوردية:</b> ${esc(rep.supervisor || '—')}</div>
+    </div>
     <div class="foot">
       <div class="box">توقيع الموظف ${rep.signature ? `<div><img class="sigimg" src="${rep.signature}" alt=""></div>` : ''}</div>
-      <div class="box">مشرف الوردية</div>
+      <div class="box">توقيع مشرف الوردية</div>
       <div class="box">${money ? 'الحسابات' : 'إدارة التشغيل'}</div>
     </div>
     <div class="copy">${money ? 'نسخة الحسابات' : 'نسخة إدارة التشغيل'} — تقرير رقم ${rep.seq}</div>
