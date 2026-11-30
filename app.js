@@ -11,7 +11,7 @@ const num = (v) => { const n = parseFloat(String(v).replace(/[^\d.\-]/g, '')); r
 const fmt = (n) => (Math.round(n * 10) / 10).toLocaleString('en-US');
 const todayISO = () => { const d = new Date(); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
 /* تاريخ التقرير = تاريخ بداية الوردية: قبل ٧ الصبح لسه في وردية الليل اللي بدأت امبارح */
-const shiftDayISO = () => { const d = new Date(); if (d.getHours() < 7) d.setDate(d.getDate() - 1); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
+const shiftDayISO = () => { const d = new Date(); if (d.getHours() < 8) d.setDate(d.getDate() - 1); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
 const fmtDate = (iso) => { if (!iso) return ''; const [y,m,d] = iso.split('-'); return `${d}/${m}/${y}`; };
 
 function toast(msg, ms = 3200) {
@@ -705,7 +705,7 @@ function detectShift(contractors, fallback) {
   if (h > 24) return fallback;
   const pm = /م|pm/i.test(t), am = /ص|am/i.test(t);
   if (pm && h < 12) h += 12; else if (am && h === 12) h = 0;
-  return (h >= 7 && h < 19) ? 'day' : 'night';
+  return (h >= 8 && h < 20) ? 'day' : 'night';
 }
 function reviewReport() {
   const d = S.draft;
