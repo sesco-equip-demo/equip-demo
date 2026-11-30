@@ -980,14 +980,6 @@ function sheetHTML(rep, copy) {
       <div><b>التليفون:</b> ${esc(rep.employee?.phone || '—')}</div>
     </div>
     ${body}
-    <table style="margin-top:8px">
-      <tfoot>
-        <tr><td colspan="6" style="text-align:start">الإجمالي</td>
-          <td>${fmt(t.work)}</td><td>${fmt(t.wait)}</td><td>${fmt(t.discH)}</td>
-          ${money ? `<td colspan="2">${fmt(Math.round(t.money))} ج</td>` : ''}
-          <td></td></tr>
-      </tfoot>
-    </table>
     <div class="notes"><b>ملاحظات:</b> ${esc(rep.notes || '')}</div>
     <div class="foot">
       <div class="box">توقيع الموظف ${rep.signature ? `<div><img class="sigimg" src="${rep.signature}" alt=""></div>` : ''}</div>
