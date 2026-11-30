@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, action TEXT, target TEXT);
 CREATE TABLE IF NOT EXISTS errors(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, kind TEXT, msg TEXT);
 `);
+/* ترحيل لمرة واحدة: الأيام المقفولة بالزرار القديم كانت بتاخد تاريخ التقفيل. نرجّع كل تقرير لتاريخ بداية ورديته. */
+try {
+  for (const row of db.prepare("SELECT id, body FROM reports WHERE status='confirmed'").all()) {
+    const body = JSON.parse(row.body);
+    if (body.dayClosed && !body.dayClosedAt && body.date && body.dayClosed !== body.date) {
+      body.dayClosed = body.date;
+      db.prepare('UPDATE reports SET body=? WHERE id=?').run(JSON.stringify(body), row.id);
+    }
+  }
+} catch (e) { console.error('dayClosed migration', e.message); }
 
 /* ---------- الحسابات: واحد لكل دور + أربع مسؤولين ثابتين ---------- */
 try { db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER DEFAULT 0'); } catch (e) { /* العمود موجود */ }
