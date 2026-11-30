@@ -582,7 +582,7 @@ function renderForm() {
     const rows = d.contractors[ci].rows;
     const last = rows[rows.length - 1];
     const r = newRow();
-    if (last) { r.type = last.type; r.start = last.start; r.end = last.end; }
+    if (last) { r.type = last.type; }
     rows.push(r); renderForm();
   });
   $$('[data-delrow]').forEach(b => b.onclick = () => {
