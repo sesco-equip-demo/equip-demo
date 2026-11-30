@@ -307,7 +307,7 @@ async function api(req, res, url) {
     else if (role === 'ops') {
       if (row.status === 'submitted' && b.status === 'confirmed' && onlyKeys('status')) allowed = true;
       if (row.status === 'submitted' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
-        if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); }
+        if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; }
     } else if (role === 'employee') {
       if (row.status === 'draft' && oldBody.createdBy === ses.username && !('createdBy' in b)) {
         if (closedSet().has(monthOf(b.date || oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل.' });
@@ -316,7 +316,7 @@ async function api(req, res, url) {
       // الموظف يعدل في حالة واحدة بس: تقرير ارتد من التشغيل وهو صاحبه
       if (row.status === 'rejected' && oldBody.createdBy === ses.username && !('createdBy' in b)) {
         if (closedSet().has(monthOf(b.date || oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل.' });
-        allowed = true; newStatus = 'submitted'; extra.rejectReason = undefined; delete b.status; delete b.rejectReason;
+        allowed = true; newStatus = 'submitted'; extra.rejectReason = undefined; extra.resubmitted = true; extra.resubmittedAt = new Date().toISOString(); delete b.status; delete b.rejectReason;
       }
     }
     if (!allowed) return json(res, 403, { error: 'مش مسموح' });
@@ -352,7 +352,7 @@ async function api(req, res, url) {
     for (const row of rows) {
       const body = JSON.parse(row.body);
       if (body.opsMonthClosed) continue;
-      body.opsMonthClosed = true; if (!body.dayClosed && row.status === 'confirmed') body.dayClosed = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+      body.opsMonthClosed = true; if (!body.dayClosed && row.status === 'confirmed') body.dayClosed = body.date;
       db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(body), new Date().toISOString(), row.id); n++;
     }
     audit(ses.username, 'ops.month.close', b.month + ':' + n); pushEvent('reports'); return json(res, 200, { ok: true, count: n });
