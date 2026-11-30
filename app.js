@@ -563,7 +563,7 @@ function renderForm() {
     </div>
 
     <div class="bar">
-      <button class="btn gold" id="submitBtn">${d.editingId ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير'}</button>
+      <button class="btn gold" id="submitBtn">مراجعة التقرير</button>
     </div>`;
 
   const recalc = () => {
@@ -594,7 +594,7 @@ function renderForm() {
     d.contractors.splice(+b.dataset.delc, 1); renderForm();
   });
   initSig();
-  $('#submitBtn').onclick = submitReport;
+  $('#submitBtn').onclick = reviewReport;
   if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { S.draft = newDraft(); S.tab = 'rejected'; render(); };
 }
 
@@ -691,6 +691,37 @@ function initSig() {
   cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
   $('#clearSig').onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); S.draft.signature = ''; };
+}
+
+/* ================= review before submit ================= */
+function reviewReport() {
+  const d = S.draft;
+  const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
+  if (!d.contractors.some(c => c.name.trim())) { toast('اكتب اسم المقاول'); return; }
+  if (!rows.some(r => r.type && rowCalc(r).work > 0)) { toast('ضيف معدة واحدة على الأقل بساعات عمل'); return; }
+  if (!d.employeeName.trim()) { toast('اكتب اسم الموظف'); return; }
+  if (!d.signature) { toast('التوقيع مطلوب'); return; }
+  const rep = {
+    seq: d.editingSeq || '—', date: d.date, shift: d.shift, shiftStart: '', shiftEnd: '', place: d.place, client: d.client, cargo: d.cargo, equipCount: (d.equipCount || '').trim(),
+    supervisor: d.supervisor, notes: d.notes,
+    employee: { name: d.employeeName, phone: d.employeePhone },
+    contractors: d.contractors.map(c => ({ name: c.name, rows: c.rows.map(r => ({ ...r, work: rowCalc(r).work })) })),
+    signature: d.signature, status: 'submitted'
+  };
+  rep.totals = totalsOf(rep);
+  view.innerHTML = `
+    <div class="card noprint">
+      <b>راجع التقرير قبل التسليم</b>
+      <div class="hint" style="margin-top:4px">ده شكل التقرير زي ما هيتطبع. لو في حاجة غلط ارجع عدّل.</div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn ghost" id="revEdit" style="flex:1">تعديل التقرير</button>
+        <button class="btn gold" id="submitBtn" style="flex:1">${d.editingId ? 'إعادة الإرسال للتشغيل' : 'تسليم التقرير'}</button>
+      </div>
+    </div>
+    ${sheetHTML(rep, 'ops')}`;
+  window.scrollTo(0, 0);
+  $('#revEdit').onclick = () => { renderForm(); window.scrollTo(0, 0); };
+  $('#submitBtn').onclick = submitReport;
 }
 
 /* ================= submit ================= */
