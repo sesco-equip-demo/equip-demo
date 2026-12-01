@@ -742,7 +742,7 @@ function validateDraft(d) {
   const allRows = d.contractors.flatMap(c => c.rows);
   if (allRows.some(r => filled(r) && !String(r.type ?? '').trim())) return 'في معدة من غير نوع. اكتب نوع كل معدة';
   if (allRows.some(r => filled(r) && !String(r.code ?? '').trim())) return 'كود المعدة ناقص. لو المعدة مالهاش كود اكتب 0';
-  if (!rows.some(r => r.type && rowCalc(r).work > 0)) return 'ضيف معدة واحدة على الأقل بساعات عمل';
+  if (!allRows.some(r => String(r.type ?? '').trim())) return 'ضيف معدة واحدة على الأقل';
   if (!d.employeeName.trim()) return 'اكتب اسم الموظف';
   if (!d.signature) return 'التوقيع مطلوب';
   return null;
