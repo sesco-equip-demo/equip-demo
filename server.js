@@ -287,6 +287,12 @@ async function api(req, res, url) {
     if (role !== 'employee' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
     if (typeof b.seq !== 'number') return json(res, 400, { error: 'seq' });
+    const rowsIn = (b.contractors || []).flatMap(c => c.rows || []);
+    const rowFilled = r => [r.type, r.code, r.start, r.end, r.stop, r.wait, r.discH, r.discCash, r.note].some(v => String(v ?? '').trim() !== '');
+    if (!b.employee || !String(b.employee.name || '').trim()) return json(res, 400, { error: 'اسم الموظف مطلوب' });
+    if (!b.signature) return json(res, 400, { error: 'التوقيع مطلوب' });
+    if (rowsIn.some(r => rowFilled(r) && !String(r.type ?? '').trim())) return json(res, 400, { error: 'نوع المعدة مطلوب لكل معدة' });
+    if (rowsIn.some(r => rowFilled(r) && !String(r.code ?? '').trim())) return json(res, 400, { error: 'كود المعدة مطلوب (اكتب 0 لو مفيش كود)' });
     if (closedSet().has(monthOf(b.date))) return json(res, 409, { error: 'الشهر ده اتقفل. غيّر التاريخ أو اطلب من المسؤول يعيد فتحه.' });
     const id = 'r' + crypto.randomBytes(8).toString('hex'), now = new Date().toISOString();
     const body = { ...b }; delete body.id; delete body.createdAt; body.createdBy = ses.username; snapRates(body);
