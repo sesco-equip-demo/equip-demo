@@ -389,3 +389,9 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
   .sheet table.acc th:nth-child(12),.sheet table.acc td:nth-child(12){width:12.5%}
   .sheet table.acc th:nth-child(13),.sheet table.acc td:nth-child(13){width:7.5%}
 }
+
+/* تنبيهات الرئيسية: النص يلف كامل من غير قص */
+.rep.alrt{align-items:center}
+.rep.alrt .seq{width:26px;min-width:26px;padding:5px 0;font-size:12px;flex:none}
+.rep.alrt .t{white-space:normal;overflow:visible;text-overflow:clip;font-size:13px;line-height:1.65;font-weight:700}
+.rep.alrt .body{min-width:0}
