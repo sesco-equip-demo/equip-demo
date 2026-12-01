@@ -143,7 +143,26 @@ const api = {
     };
     this.call = call;
     this.nextSeq = async () => (await call('POST', '/api/seq')).seq;
-    this.addReport = async (rep) => (await call('POST', '/api/reports', rep)).id;
+    this.addReport = async (rep) => {
+      try { return (await call('POST', '/api/reports', rep)).id; }
+      catch (e) {
+        if (e.status) throw e;
+        let q = []; try { q = JSON.parse(localStorage.getItem('eq_offq') || '[]'); } catch (e2) { q = []; }
+        q.push(rep); localStorage.setItem('eq_offq', JSON.stringify(q));
+        toast('مفيش اتصال — التقرير اتحفظ على الجهاز وهيتبعت لوحده أول ما الاتصال يرجع ✓');
+        return 'offline';
+      }
+    };
+    this._flushOffline = async () => {
+      let q = []; try { q = JSON.parse(localStorage.getItem('eq_offq') || '[]'); } catch (e) { q = []; }
+      if (!q.length) return;
+      const remain = [];
+      for (let i = 0; i < q.length; i++) {
+        try { await call('POST', '/api/reports', q[i]); toast('اتبعت تقرير كان محفوظ على الجهاز ✓'); }
+        catch (e) { if (e.status) { toast('تقرير محفوظ محليًا ماتبعتش: ' + (e.message || '')); } else { remain.push(...q.slice(i)); break; } }
+      }
+      localStorage.setItem('eq_offq', JSON.stringify(remain));
+    };
     this.updateReport = async (id, patch) => { await call('PATCH', '/api/reports/' + id, patch); await this.refresh(); };
     this.eqSave = async (it) => { if (it.id) await call('PUT', '/api/equipment/' + it.id, it); else await call('POST', '/api/equipment', it); await this.refresh(); };
     this.ctAdd = async (n) => { await call('POST', '/api/contractors', { name: n }); await this.refresh(); };
@@ -179,6 +198,7 @@ const api = {
     this.refresh = async () => {
       if (!S.srv) return;
       try {
+        await this._flushOffline();
         const list = await call('GET', '/api/reports');
         const prev = S.reports.length;
         S.reports = list;
@@ -378,7 +398,7 @@ function paintConn() {
   else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
 }
 const isTyping = () => { const el = document.activeElement; return !!el && view.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'); };
-function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock' || S.tab === 'archived')) render(); }
+function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock' || S.tab === 'archived' || S.tab === 'home' || S.tab === 'weekly' || S.tab === 'closedst' || S.tab === 'close')) render(); }
 function renderIfPrices() { if (S.printing || isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip' || S.tab === 'pricing')) render(); }
 
 /* ================= pricing math ================= */
@@ -544,7 +564,7 @@ function renderEntry() {
     if (role === 'contractor' && !S.me.contractor) { toast('اكتب اسم المقاول'); return; }
     if (S.srv) S.me.srvUser = S.srv.username;
     localStorage.setItem('eq_me', JSON.stringify(S.me));
-    S.tab = (role === 'employee') ? 'new' : 'list'; S.draft = newDraft();
+    S.tab = (role === 'employee') ? 'new' : 'home'; S.draft = newDraft();
     renderChrome(); render();
   };
   $('#backBtn').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; localStorage.removeItem('eq_role'); render(); };
@@ -569,6 +589,73 @@ function renderChrome() {
       <button class="btn small danger" id="switchRole">تغيير الدور</button></div>`);
     $('#switchRole').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; S.me = {}; localStorage.removeItem('eq_role'); localStorage.removeItem('eq_me'); closeModal(); renderChrome(); render(); };
   };
+}
+
+/* ================= الرئيسية: ملخص + تنبيهات + بحث ================= */
+function renderHome() {
+  const money = seesMoney();
+  const all = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
+  const today = todayISO();
+  const tReps = all.filter(r => r.date === today);
+  let tWork = 0, tDue = 0;
+  for (const r of tReps) { const t = totalsOf(r); tWork += +t.work || 0; tDue += +t.money || 0; }
+  const pend = all.filter(r => r.status === 'submitted').length;
+  const unpriced = money ? statementsIn(all.filter(r => r.status !== 'rejected')).reduce((s, st) => s + (st.unpriced || 0), 0) : 0;
+  const alerts = [];
+  for (const r of all) {
+    if (r.status === 'rejected') continue;
+    for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
+      const w = +rowCalc(x, c.name).work || 0;
+      if (w > 14) alerts.push({ id: r.id, icon: '!', txt: `ساعات غير معتادة: «${eqName(x)}» شغالة ${fmt(w)} ساعة في تقرير #${fmtSeq(r.seq)} (${fmtDate(r.date)})` });
+    }
+  }
+  const dup = new Map();
+  for (const r of all) {
+    if (r.status === 'rejected') continue;
+    for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
+      const k = [r.date, r.shift, normName(r.place || ''), normName(eqName(x))].join('|');
+      if (!dup.has(k)) dup.set(k, []);
+      dup.get(k).push(r);
+    }
+  }
+  const seenDup = new Set();
+  for (const [, rs] of dup) {
+    if (new Set(rs.map(r => r.id)).size < 2) continue;
+    for (const r of rs) {
+      if (seenDup.has(r.id)) continue;
+      seenDup.add(r.id);
+      alerts.push({ id: r.id, icon: 'x', txt: `احتمال تقرير مكرر: #${fmtSeq(r.seq)} (${fmtDate(r.date)}) — نفس التاريخ والوردية والمكان والمعدة في تقرير تاني` });
+    }
+  }
+  const q = (S.homeQ || '').trim();
+  let results = [];
+  if (q) {
+    const nq = normName(q);
+    results = all.filter(r =>
+      String(r.seq).includes(q) || fmtSeq(r.seq).includes(q) ||
+      normName(r.place || '').includes(nq) || normName(r.client || '').includes(nq) ||
+      (r.contractors || []).some(c => normName(c.name || '').includes(nq) || (c.rows || []).some(x => normName(eqName(x)).includes(nq) || String(x.code || '').includes(q)))
+    ).sort((a, b) => b.seq - a.seq).slice(0, 8);
+  }
+  const recent = all.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || b.seq - a.seq).slice(0, 5);
+  const rowH = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '—')}</div></div>${statusBadge(r.status)}</div>`;
+  view.innerHTML = `
+    <div class="card"><h2><span class="n">ر</span> الرئيسية</h2>
+      <div class="field" style="margin:0"><input id="homeQ" value="${esc(S.homeQ || '')}" placeholder="بحث سريع: رقم تقرير، كود معدة، اسم مقاول أو معدة، مكان…"></div></div>
+    ${q ? `<div class="card"><h2>نتايج البحث <span class="pill" style="margin-inline-start:6px">${results.length}</span></h2>${results.length ? results.map(rowH).join('') : '<div class="empty">مفيش نتايج.</div>'}</div>` : `
+    <div class="card"><h2>النهاردة (${fmtDate(today)})</h2>
+      <div class="grid">
+        <div class="field"><label>تقارير النهاردة</label><div><b>${tReps.length}</b></div></div>
+        <div class="field"><label>ساعات العمل</label><div><b>${fmt(tWork)}</b></div></div>
+        ${money ? `<div class="field"><label>مستحقات النهاردة</label><div><b>${fmt(Math.round(tDue))} ج</b></div></div>` : ''}
+        <div class="field"><label>مستني اعتماد</label><div><b style="color:${pend ? '#b8860b' : '#12805c'}">${pend}</b></div></div>
+        ${money ? `<div class="field"><label>معدات بدون سعر</label><div><b style="color:${unpriced ? '#b3261e' : '#12805c'}">${unpriced}</b></div></div>` : ''}
+      </div></div>
+    ${alerts.length ? `<div class="card"><h2>تنبيهات ذكية <span class="pill" style="margin-inline-start:6px">${alerts.length}</span></h2>
+      ${alerts.slice(0, 10).map(a => `<div class="rep" data-rep="${a.id}" style="border-inline-start:5px solid #b8860b"><div class="seq">${a.icon}</div><div class="body"><div class="t" style="font-size:13.5px">${esc(a.txt)}</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}</div>` : ''}
+    <div class="card"><h2>أحدث التقارير</h2>${recent.length ? recent.map(rowH).join('') : '<div class="empty">مفيش تقارير لسه.</div>'}</div>`}`;
+  $('#homeQ').oninput = (e) => { S.homeQ = e.target.value; const pos = e.target.selectionStart; renderHome(); const el = $('#homeQ'); el.focus(); el.setSelectionRange(pos, pos); };
+  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
 }
 
 /* ================= form ================= */
@@ -944,7 +1031,7 @@ function updateBadges() {
   const t = document.querySelector('[data-tab=rejected]');
   if (t) { const n = rejectedMine().length; t.textContent = n ? `المرفوضة (${n})` : 'المرفوضة'; t.classList.toggle('alert', n > 0); }
   const l = document.querySelector('[data-tab=list]');
-  if (l && S.role === 'ops') { const n = visibleReports().filter(r => r.status === 'submitted').length; l.textContent = n ? `التقارير (${n} جديد)` : 'التقارير'; }
+  if (l && (S.role === 'ops' || S.role === 'accounting' || S.role === 'admin')) { const n = visibleReports().filter(r => r.status === 'submitted').length; l.textContent = n ? `التقارير (${n} جديد)` : 'التقارير'; }
 }
 function renderRejected() {
   const list = rejectedMine().sort((x, y) => y.seq - x.seq);
@@ -1768,6 +1855,11 @@ async function renderHealth(runTest) {
       box.innerHTML = `<h2><span class="n">٥</span> أخطاء كل الأجهزة (${list.length})</h2>` + (list.length ? list.slice(0, 10).map(e => `<div class="rep" style="cursor:default"><div class="seq" style="font-size:10px">${esc(new Date(e.t).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }))}</div><div class="body"><div class="t" style="font-size:13px">${esc(e.username || '')} · ${esc(e.kind)}</div><div class="m" style="word-break:break-word">${esc(e.msg)}</div></div></div>`).join('') : '<div class="empty">مفيش أخطاء</div>');
       view.appendChild(box);
     }).catch(() => {});
+    api.call('GET', '/api/audit').then((rows) => {
+      const ab = document.createElement('div'); ab.className = 'card';
+      ab.innerHTML = `<h2><span class="n">٦</span> سجل الحركات (آخر 30)</h2>` + (rows.length ? rows.slice(0, 30).map(a => `<div class="rep" style="cursor:default"><div class="seq" style="font-size:10px">${esc(String(a.t).slice(5, 10))}</div><div class="body"><div class="t" style="font-size:13px">${esc(a.username || '')} · ${esc(a.action)}</div><div class="m">${esc(a.target || '')} · ${esc(String(a.t).slice(11, 16))}</div></div></div>`).join('') : '<div class="empty">مفيش حركات لسه</div>');
+      view.appendChild(ab);
+    }).catch(() => {});
   }
   $('#runTest').onclick = () => renderHealth(true);
   $('#errRefresh').onclick = () => renderHealth(false);
@@ -1824,15 +1916,21 @@ function renderVault() {
       <p class="hint" style="margin-top:8px">فيها: كل التقارير بالتوقيعات، الأسعار وأنواع المعدات، وعداد الترقيم. مش فيها كلمات سر المسؤولين.</p>
     </div>
     <div class="card">
-      <h2><span class="n">٢</span> استرجاع من نسخة</h2>
+      <h2><span class="n">٢</span> نسخ يومية تلقائية</h2>
+      <p class="hint" style="margin:-4px 0 8px">السيرفر بيحفظ نسخة كاملة لوحده أول ما البيانات تتغير كل يوم. دوس على أي يوم لتحميل نسخته.</p>
+      <div id="bkDays"><div class="hint">بيحمّل…</div></div>
+      <a class="btn small" href="/api/backup" style="display:block;text-align:center;margin-top:8px">تحميل نسخة كاملة دلوقتي</a>
+    </div>
+    <div class="card">
+      <h2><span class="n">٣</span> استرجاع من نسخة</h2>
       <div class="field" style="margin-bottom:8px"><label>كلمة سر النسخة</label><input id="vkPassR" type="password" autocomplete="off"></div>
       <button class="btn ghost" id="vkImport" style="width:100%">اختيار ملف الخزنة</button>
       <input type="file" id="vkFile" accept=".vault,.json,application/json" hidden>
       <p class="hint" style="margin-top:8px">الاسترجاع بيضيف التقارير الناقصة بس (بالرقم) ويحدّث الأسعار، ومبيمسحش حاجة موجودة.</p>
     </div>
     <div class="card">
-      <h2><span class="n">٣</span> إيه المحمي</h2>
-      <p class="hint" style="margin:0">التشفير AES-256 داخل المتصفح، والملف مبيتبعتش لأي سيرفر. التذكير الأسبوعي بيظهر هنا وفي تاب «الحالة». النسخ التلقائي بدون ما حد يضغط مش متاح على الخطة المجانية.</p>
+      <h2><span class="n">٤</span> إيه المحمي</h2>
+      <p class="hint" style="margin:0">التشفير AES-256 داخل المتصفح، والملف مبيتبعتش لأي سيرفر. التذكير الأسبوعي بيظهر هنا وفي تاب «الحالة». وفوق ده فيه نسخة يومية تلقائية على السيرفر نفسه (كارت «نسخ يومية تلقائية» فوق).</p>
     </div>`;
   $('#vkExport').onclick = async () => {
     const a = $('#vkPass').value || '', b = $('#vkPass2').value || '';
@@ -1870,6 +1968,10 @@ function renderVault() {
       toast(`اتسترجع ${added} تقرير والأسعار`); renderVault();
     } catch (err) { console.warn(err); toast('كلمة السر غلط أو الملف مش من الخزنة'); }
   };
+  if (api.mode === 'server') api.call('GET', '/api/backups').then((days) => {
+    const el = $('#bkDays'); if (!el) return;
+    el.innerHTML = days.length ? days.slice(0, 10).map(d => `<a class="rep" href="/api/backup-file?day=${d}" style="text-decoration:none;color:inherit"><div class="seq">↓</div><div class="body"><div class="t">نسخة يوم ${fmtDate(d)}</div><div class="m">backup-${d}.json</div></div></a>`).join('') : '<div class="empty">أول نسخة تلقائية هتتعمل مع أول تغيير في البيانات النهاردة.</div>';
+  }).catch(() => { const el = $('#bkDays'); if (el) el.innerHTML = '<div class="empty">مش متاحة دلوقتي.</div>'; });
 }
 
 /* ================= server login (self-hosted mode) ================= */
@@ -1880,7 +1982,7 @@ function applySrvSession(me) {
   if (me.role === 'employee') { S.me = { name: me.name || me.username, phone: '', contractor: '', srvUser: me.username }; }
   else if (me.role === 'contractor') { S.me = saved.srvUser === me.username ? saved : {}; }
   else S.me = { name: me.name || me.username, phone: '', contractor: '', srvUser: me.username };
-  S.tab = me.role === 'admin' ? 'admin' : (me.role === 'employee' ? 'new' : 'list');
+  S.tab = (me.role === 'employee') ? 'new' : 'home';
   S.draft = newDraft();
 }
 function renderServerLogin(needSetup, user) {
@@ -1940,7 +2042,7 @@ function statementSheet(st, label, meta) {
       <div class="meta">${meta ? `<div><b>رقم القفل:</b> ${esc(meta.no)}</div>` : ''}<div><b>الفترة:</b> ${esc(label)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div><div><b>حالة السداد:</b> ${meta ? (meta.paid ? 'مدفوع ✓' + (meta.paidAt ? ' ' + fmtDate(String(meta.paidAt).slice(0, 10)) : '') : 'غير مدفوع') : '—'}</div></div></div>
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
-    <table><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <table class="stm"><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
     <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="5">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
     ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
@@ -2830,7 +2932,8 @@ function render() {
   if (!S.role || !S.me.name) { renderEntry(); renderChrome(); return; }
   renderChrome(); updateBadges();
   if (S.role === 'admin' && !adminSession()) { renderAdminLogin(); return; }
-  if (S.tab === 'new') renderForm();
+  if (S.tab === 'home') renderHome();
+  else if (S.tab === 'new') renderForm();
   else if (S.tab === 'list') renderList();
   else if (S.tab === 'mine') { if (S.role === 'employee') renderMine(); else renderList(); }
   else if (S.tab === 'stock') { if (S.role === 'employee') renderStock(); else renderList(); }
