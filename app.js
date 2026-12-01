@@ -1038,6 +1038,7 @@ function toCSV(list) {
 /* ================= xlsx: ملف إكسل حقيقي (Office Open XML) ================= */
 /* ================= xlsx: ملف إكسل حقيقي (Office Open XML) ================= */
 /* ================= xlsx: ملف إكسل حقيقي (Office Open XML) ================= */
+/* ================= xlsx: ملف إكسل حقيقي (Office Open XML) ================= */
 function downloadBytes(name, u8, type) {
   const blob = new Blob([u8], { type });
   const a = document.createElement('a');
@@ -1084,9 +1085,9 @@ const _xEnc = (s) => new TextEncoder().encode(s);
 function _xStyles() {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.##"/><numFmt numFmtId="165" formatCode="#,##0"/></numFmts>
+<numFmts count="1"><numFmt numFmtId="165" formatCode="#,##0"/></numFmts>
 <fonts count="6">
-<font><sz val="11"/><name val="Arial"/></font>
+<font><b/><sz val="11"/><color rgb="FF1A1A1A"/><name val="Arial"/></font>
 <font><b/><sz val="14"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
 <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
 <font><b/><sz val="11"/><color rgb="FF2A1F00"/><name val="Arial"/></font>
@@ -1117,17 +1118,17 @@ function _xStyles() {
 <xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="164" fontId="0" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="165" fontId="0" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="165" fontId="0" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
 <xf numFmtId="0" fontId="4" fillId="6" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
-<xf numFmtId="164" fontId="4" fillId="6" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="165" fontId="4" fillId="6" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="4" fillId="6" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="165" fontId="4" fillId="6" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="5" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
-<xf numFmtId="164" fontId="5" fillId="2" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="165" fontId="5" fillId="2" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="5" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="165" fontId="5" fillId="2" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -1185,9 +1186,11 @@ function buildContractorXlsx(reps, subtitle, logo) {
   const stLbl = (s) => s === 'confirmed' ? 'معتمد' : s === 'canceled' ? 'ملغي' : s === 'rejected' ? 'مرفوض' : s === 'draft' ? 'مسودة' : 'بانتظار الاعتماد';
   const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
   const heads = money
-    ? ['رقم التقرير', 'المعدة', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'المستحق']
-    : ['رقم التقرير', 'المعدة', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
-  const widths = money ? [14, 22, 12, 12, 12, 10, 11, 14] : [14, 22, 12, 12, 12, 10, 11];
+    ? ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'المستحق']
+    : ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
+  const widths = money ? [14, 20, 16, 10, 12, 12, 10, 11, 14] : [14, 20, 16, 10, 12, 12, 10, 11];
+  const normEq = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/[a-z]/g, (ch) => ch.toUpperCase()).replace(/([\u0600-\u06FF])(?=[0-9A-Za-z\u0660-\u0669])/g, '$1 ');
+  const codeOr = (c) => { const s = String(c ?? '').trim(); return (!s || s === '0') ? '—' : s; };
   const nCols = heads.length;
   const names = Object.keys(byCt).sort((a, b) => a.localeCompare(b, 'ar'));
   const sheetDefs = [];
@@ -1231,24 +1234,25 @@ function buildContractorXlsx(reps, subtitle, logo) {
       const tS = z ? XS.txZ : XS.tx, nS = z ? XS.n2Z : XS.n2, mS = z ? XS.mnZ : XS.mn;
       const cells = [
         { c: 0, s: tS, v: fmtSeq(r.seq) + (r.status !== 'confirmed' ? ' *' : '') },
-        { c: 1, s: tS, v: eqName(x) + '\u200f' },
-        { c: 2, s: tS, v: x.code || '—' },
-        { c: 3, s: nS, v: r2(cc.work) },
-        { c: 4, s: nS, v: r2(cc.wait) },
-        { c: 5, s: nS, v: r2(num(x.stop)) },
-        { c: 6, s: nS, v: r2(num(cc.discH)) }
+        { c: 1, s: tS, v: normEq(eqName(x)) + '\u200f' },
+        { c: 2, s: tS, v: String(r.place || '—').trim() || '—' },
+        { c: 3, s: tS, v: codeOr(x.code) },
+        { c: 4, s: nS, v: r2(cc.work) },
+        { c: 5, s: nS, v: r2(cc.wait) },
+        { c: 6, s: nS, v: r2(num(x.stop)) },
+        { c: 7, s: nS, v: r2(num(cc.discH)) }
       ];
-      if (money) cells.push({ c: 7, s: mS, v: Math.round(cc.money || 0) });
+      if (money) cells.push({ c: 8, s: mS, v: Math.round(cc.money || 0) });
       add(34, cells);
     }
     // الإجمالي
     const trn = rows.length + 1;
     const tCells = [
-      { c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null },
-      { c: 3, s: XS.tN2, v: r2(tw) }, { c: 4, s: XS.tN2, v: r2(tq) }, { c: 5, s: XS.tN2, v: r2(ts2) }, { c: 6, s: XS.tN2, v: r2(td) }
+      { c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null },
+      { c: 4, s: XS.tN2, v: r2(tw) }, { c: 5, s: XS.tN2, v: r2(tq) }, { c: 6, s: XS.tN2, v: r2(ts2) }, { c: 7, s: XS.tN2, v: r2(td) }
     ];
-    merges.push(`A${trn}:C${trn}`);
-    if (money) tCells.push({ c: 7, s: XS.tMn, v: tm });
+    merges.push(`A${trn}:D${trn}`);
+    if (money) tCells.push({ c: 8, s: XS.tMn, v: tm });
     add(32, tCells);
     if (anyUnconf) { const un = rows.length + 1; add(24, [{ c: 0, s: XS.tx, v: '* تقرير لسه غير معتمد' }].concat(Array.from({ length: nCols - 1 }, (_, i) => ({ c: i + 1, s: XS.tx, v: null })))); merges.push(`A${un}:${lastCol}${un}`); }
     sheetDefs.push({ name: sheetName(name || 'فاضي'), model: { cols: widths, rows, merges } });
@@ -1331,8 +1335,8 @@ function openReport(id) {
   const rowsHTML = (r.contractors || []).map(c => `
     <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
       <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px;">
-        <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">الكود</th><th style="${tdS}">عمل</th><th style="${tdS}">انتظار</th><th style="${tdS}">خصم</th><th style="${tdS}">توقف</th>${moneyCols ? `<th style="${tdS}">سعر الساعة</th><th style="${tdS}">المستحق</th>` : ''}<th style="${tdS}">ملاحظات</th></tr>
-        ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
+        <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">مكان العمل</th><th style="${tdS}">الكود</th><th style="${tdS}">عمل</th><th style="${tdS}">انتظار</th><th style="${tdS}">خصم</th><th style="${tdS}">توقف</th>${moneyCols ? `<th style="${tdS}">سعر الساعة</th><th style="${tdS}">المستحق</th>` : ''}<th style="${tdS}">ملاحظات</th></tr>
+        ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc((r.place || '—').trim())}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
       </table>
     </div>`).join('');
   const money = seesMoney() ? `<p><b>المستحق: ${fmt(t.money)} جنيه</b></p>` : '';
@@ -1862,7 +1866,7 @@ function statementsFor(month) {
     for (const x of (c.rows || [])) {
       const cc = rowCalc(x, c.name);
       if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
-      const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
+      const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
       st.rows.push(row); st.work += row.work; st.wait += row.wait; st.discH += row.discH; st.gross += row.gross; st.discCash += row.discCash; st.net += row.net;
     }
   }
@@ -1877,9 +1881,9 @@ function statementSheet(st, month) {
       <div class="meta"><div><b>الشهر:</b> ${monthLabel(month)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div></div></div>
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
-    <table><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td colspan="4">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
+    <table><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="5">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
     ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
     ${st.unconfirmed ? `<div class="notes">* تقارير لسه غير معتمدة (${st.unconfirmed}). الكشف مبدئي لحد اعتمادها.</div>` : ''}
     <div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>
