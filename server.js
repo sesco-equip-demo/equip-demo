@@ -331,7 +331,7 @@ async function api(req, res, url) {
     let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs, ws, reopenedWeeksList()));
     if (!wantAll && role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived && (canSeeMoney(role) || !x.weekClosed));
     rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
-    if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && !x.archived && !x.opsMonthClosed && !x.weekClosed);
+    if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && ((!x.archived && !x.opsMonthClosed && !x.weekClosed) || x.status === 'dup_returned'));
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
     return json(res, 200, rows);
   }
@@ -397,6 +397,64 @@ async function api(req, res, url) {
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
 
+  if (p === '/api/dup-action' && m === 'POST') {
+    const b = await readBody(req);
+    const act = String(b.action || '');
+    const ids = Array.isArray(b.ids) ? b.ids.slice(0, 10).map(String) : [];
+    const rows = ids.map(id => db.prepare('SELECT * FROM reports WHERE id=?').get(id)).filter(Boolean);
+    if (!rows.length) return json(res, 404, { error: 'مش موجود' });
+    const now = new Date().toISOString();
+    const upd = (row, st, body) => db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run(st, JSON.stringify(body), now, row.id);
+    if (act === 'return' || act === 'delete') {
+      if (role !== 'accounting' && role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+      let n = 0;
+      for (const row of rows) {
+        if (row.status === 'canceled' || row.status === 'draft') continue;
+        const body = JSON.parse(row.body);
+        if (act === 'return') {
+          if (row.status === 'dup_returned') continue;
+          body.dupRet = { by: ses.username, at: now };
+          upd(row, 'dup_returned', body); audit(ses.username, 'report.dup_return', row.seq); n++;
+        } else {
+          body.del = { by: ses.username, at: now, reason: 'duplicate' };
+          upd(row, 'canceled', body); audit(ses.username, 'report.delete', row.seq); n++;
+        }
+      }
+      pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+    }
+    if (act === 'keep') {
+      if (role !== 'accounting' && role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+      const keepId = String(b.keepId || '');
+      if (!ids.includes(keepId)) return json(res, 400, { error: 'اختار التقرير الصحيح' });
+      let n = 0;
+      for (const row of rows) {
+        if (row.status === 'canceled' || row.status === 'draft') continue;
+        const body = JSON.parse(row.body);
+        delete body.dupRet;
+        if (row.id === keepId) { body.dupKept = { by: ses.username, at: now }; upd(row, 'confirmed', body); audit(ses.username, 'report.dup_keep', row.seq); }
+        else { body.del = { by: ses.username, at: now, reason: 'duplicate' }; upd(row, 'canceled', body); audit(ses.username, 'report.delete', row.seq); }
+        n++;
+      }
+      pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+    }
+    if (act === 'resolve') {
+      if (role !== 'employee') return json(res, 403, { error: 'مش مسموح' });
+      const keepId = String(b.keepId || '');
+      if (!ids.includes(keepId)) return json(res, 400, { error: 'اختار التقرير الصحيح' });
+      for (const row of rows) {
+        const body = JSON.parse(row.body);
+        if (body.createdBy !== ses.username || row.status !== 'dup_returned') return json(res, 403, { error: 'مش مسموح' });
+      }
+      for (const row of rows) {
+        const body = JSON.parse(row.body);
+        delete body.dupRet;
+        if (row.id === keepId) { body.resubmitted = true; body.resubmittedAt = now; upd(row, 'submitted', body); audit(ses.username, 'report.dup_keep', row.seq); }
+        else { body.del = { by: ses.username, at: now, reason: 'duplicate' }; upd(row, 'canceled', body); audit(ses.username, 'report.delete', row.seq); }
+      }
+      pushEvent('reports'); return json(res, 200, { ok: true });
+    }
+    return json(res, 400, { error: 'إجراء غير معروف' });
+  }
   if (p === '/api/close-shift' && m === 'POST') {
     if (role !== 'employee') return json(res, 403, { error: 'للموظف بس' });
     const b = await readBody(req);
