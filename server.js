@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, action TEXT, target TEXT);
 CREATE TABLE IF NOT EXISTS errors(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, kind TEXT, msg TEXT);
 `);
+try { db.exec('ALTER TABLE equipment ADD COLUMN wait_nd REAL DEFAULT 0'); } catch (e) { /* column exists */ }
 /* ترحيل لمرة واحدة: الأيام المقفولة بالزرار القديم كانت بتاخد تاريخ التقفيل. نرجّع كل تقرير لتاريخ بداية ورديته. */
 try {
   for (const row of db.prepare("SELECT id, body FROM reports WHERE status='confirmed'").all()) {
@@ -139,7 +140,7 @@ const monthOf = (d) => String(d || '').slice(0, 7);
 function snapRates(body) {
   for (const c of (body.contractors || [])) for (const x of (c.rows || [])) {
     delete x.rate;
-    if (x.eqId) { const e = db.prepare('SELECT work, wait FROM equipment WHERE id=?').get(String(x.eqId)); if (e) x.rate = { work: e.work, wait: e.wait }; }
+    if (x.eqId) { const e = db.prepare('SELECT work, wait, wait_nd FROM equipment WHERE id=?').get(String(x.eqId)); if (e) x.rate = { work: e.work, wait: e.wait, waitND: e.wait_nd }; }
   }
 }
 const reportOut = (row, role, closed) => {
@@ -231,18 +232,18 @@ async function api(req, res, url) {
     if (!canSeeMoney(ses.role)) return json(res, 403, { error: 'مش مسموح' });
     if (m === 'DELETE') { db.prepare('DELETE FROM equipment WHERE id=?').run(em[1]); audit(ses.username, 'equipment.del', em[1]); pushEvent('prices'); return json(res, 200, { ok: true }); }
     const b = await readBody(req);
-    const f = { contractor: String(b.contractor || '').trim().slice(0, 80), name: String(b.name || '').trim().slice(0, 80), type: String(b.type || '').trim().slice(0, 40), code: String(b.code || '').trim().slice(0, 20), work: Math.max(0, Number(b.work) || 0), wait: Math.max(0, Number(b.wait) || 0) };
+    const f = { contractor: String(b.contractor || '').trim().slice(0, 80), name: String(b.name || '').trim().slice(0, 80), type: String(b.type || '').trim().slice(0, 80), code: String(b.code || '').trim().slice(0, 20), work: Math.max(0, Number(b.work) || 0), wait: Math.max(0, Number(b.wait) || 0), waitND: Math.max(0, Number(b.waitND) || 0) };
     if (!f.contractor || !f.name) return json(res, 400, { error: 'اكتب اسم المقاول واسم المعدة' });
     const dup = db.prepare('SELECT id FROM equipment WHERE contractor=? AND name=?').get(f.contractor, f.name);
     if (m === 'POST') {
       if (dup) return json(res, 409, { error: 'المعدة دي موجودة عند نفس المقاول' });
       db.prepare('INSERT OR IGNORE INTO contractors VALUES(?)').run(f.contractor);
       const id = 'e' + crypto.randomBytes(6).toString('hex');
-      db.prepare('INSERT INTO equipment VALUES(?,?,?,?,?,?,?,?)').run(id, f.contractor, f.name, f.type, f.code, f.work, f.wait, new Date().toISOString());
+      db.prepare('INSERT INTO equipment(id, contractor, name, type, code, work, wait, wait_nd, created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, f.contractor, f.name, f.type, f.code, f.work, f.wait, f.waitND, new Date().toISOString());
       audit(ses.username, 'equipment.add', f.contractor + '/' + f.name); pushEvent('prices'); return json(res, 200, { id });
     }
     if (dup && dup.id !== em[1]) return json(res, 409, { error: 'المعدة دي موجودة عند نفس المقاول' });
-    db.prepare('UPDATE equipment SET contractor=?, name=?, type=?, code=?, work=?, wait=? WHERE id=?').run(f.contractor, f.name, f.type, f.code, f.work, f.wait, em[1]);
+    db.prepare('UPDATE equipment SET contractor=?, name=?, type=?, code=?, work=?, wait=?, wait_nd=? WHERE id=?').run(f.contractor, f.name, f.type, f.code, f.work, f.wait, f.waitND, em[1]);
     audit(ses.username, 'equipment.set', em[1]); pushEvent('prices'); return json(res, 200, { ok: true });
   }
   if (p === '/api/branding' && m === 'PUT') {
