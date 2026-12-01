@@ -182,7 +182,7 @@ const api = {
         const list = await call('GET', '/api/reports');
         const prev = S.reports.length;
         S.reports = list;
-        if (S.tab === 'weekly' || S.tab === 'close') S.weeks = null;
+        if (S.tab === 'weekly' || S.tab === 'close' || S.tab === 'closedst') S.weeks = null;
         S.prices = await call('GET', '/api/prices');
         try { S.equipment = await call('GET', '/api/equipment'); S.contractors = await call('GET', '/api/contractors'); } catch (e) { /* ignore */ }
         api.online = true; paintConn();
@@ -2351,21 +2351,6 @@ async function renderWeekly() {
     byWk.get(w.start).list.push(r);
   }
   const weeks = Array.from(byWk.values()).sort((a, b) => b.start.localeCompare(a.start));
-  if (S.clSel) {
-    const cl = (S.closings || []).find(x => +x.id === +S.clSel);
-    const pool = cl ? reps.filter(r => r.closing && +r.closing.id === cl.id) : [];
-    if (cl && pool.length) {
-      return renderCtPeriod({
-        key: 'cl', name: cl.contractor, pool,
-        defFrom: cl.from_date, defTo: cl.to_date,
-        title: `قفل ${clNo(cl)} · ${esc(cl.contractor)}`,
-        subtitle: `من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)}`,
-        closing: cl,
-        back: () => { S.clSel = null; render(); window.scrollTo(0, 0); }
-      });
-    }
-    S.clSel = null;
-  }
   const cur = weeks.find(x => x.start === S.wkSel);
   if (S.wkSel && !cur) { S.wkSel = null; S.wkCt = null; }
   if (cur && S.wkCt) {
@@ -2423,16 +2408,13 @@ async function renderWeekly() {
     if (r.date > x.max) x.max = r.date;
   }
   const ctsOpen = Array.from(ctMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  const closings = (S.closings || []).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
   const canCl = api.mode === 'server';
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">م</span> تقفيل مقاول</h2>
-      <p class="hint" style="margin:-4px 0 0">لما مقاول يخلّص شغله مع الشركة، اقفل كشفه من هنا: القفل بيشمل كل تقاريره المفتوحة من أول يوم اشتغل فيه لآخر يوم، مهما كانت المدة. أول ما يتقفل، كشف الحساب والإكسل بيجهزوا على طول. لازم كل تقاريره تكون معتمدة قبل القفل.</p>
+      <p class="hint" style="margin:-4px 0 0">لما مقاول يخلّص شغله مع الشركة، اقفل كشفه من هنا: القفل بيشمل كل تقاريره المفتوحة من أول يوم اشتغل فيه لآخر يوم، مهما كانت المدة. أول ما يتقفل، كشف الحساب والإكسل بيجهزوا على طول في تاب «التقارير المنتهية». لازم كل تقاريره تكون معتمدة قبل القفل.</p>
     </div>
     ${ctsOpen.length ? ctsOpen.map(x => `<div class="rep"><div class="seq">${x.count}</div><div class="body"><div class="t">${esc(x.name)} ${x.unconf ? `<span class="badge" style="background:#fde8e8;color:#b3261e">${x.unconf} غير معتمد</span>` : '<span class="badge conf">جاهز للقفل</span>'}</div><div class="m">من ${fmtDate(x.min)} لـ ${fmtDate(x.max)} · ${x.count} تقرير</div></div><button class="btn small gold" data-ctclose="${esc(x.name)}" ${x.unconf || !canCl ? 'disabled' : ''}>قفّل الكشف</button></div>`).join('') : '<div class="card"><div class="empty">مفيش مقاولين عندهم تقارير مفتوحة دلوقتي.</div></div>'}
-    ${closings.length ? `<div class="card"><h2><span class="n">ق</span> التقفيلات <span class="pill" style="margin-inline-start:6px">${closings.length}</span></h2>
-      ${closings.map(cl => { const stt = statementsIn(cl.list).find(s => s.name === cl.contractor); const net = stt ? Math.round(stt.net) : 0; return `<div class="rep" data-cl="${cl.id}"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} · ${esc(cl.contractor)} ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(net)} ج · اتقفل ${fmtDate(String(cl.closed_at || '').slice(0, 10))}</div></div><span style="color:var(--muted)">‹</span></div>`; }).join('')}</div>` : ''}
     <div class="card">
       <h2><span class="n">س</span> الأسابيع — تقفيل تلقائي</h2>
       <p class="hint" style="margin:-4px 0 0">كل شهر متقسّم لأسابيع: أول أسبوع من يوم 1 لحد أول جمعة، وبعدها من السبت للجمعة، وآخر أسبوع لحد آخر الشهر. الأسبوع بيتقفل تلقائيًا في نهايته (بتوقيت القاهرة)، وتقدر تعيد فتحه لو احتجت. تقارير أي مقاول اتقفل كشفه بتتحسب في قفله مش في الأسبوع. الأسابيع المقفولة بتتجمع في «التقفيل الشهري» لحد ما الشهر يتقفل.</p>
@@ -2442,7 +2424,6 @@ async function renderWeekly() {
       return `<div class="rep" data-wk="${w.start}"><div class="seq">${w.list.length}</div><div class="body"><div class="t">${monthLabel(w.month)} · من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${st.closed ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.list.length} تقرير${st.manual && st.by ? ' · اتقفل بواسطة ' + esc(st.by) : st.auto ? ' · اتقفل تلقائيًا' : st.closed ? '' : ' · بيتقفل ' + fmtDate(w.end)}</div></div><span style="color:var(--muted)">‹</span></div>`;
     }).join('') : '<div class="card"><div class="empty">مفيش تقارير نشطة لسه. أول ما توصل تقارير هتظهر هنا متجمعة بالأسبوع.</div></div>'}`;
   $$('[data-wk]').forEach(n => n.onclick = () => { S.wkSel = n.dataset.wk; S.wkCt = null; render(); window.scrollTo(0, 0); });
-  $$('[data-cl]').forEach(n => n.onclick = () => { S.clSel = +n.dataset.cl; render(); window.scrollTo(0, 0); });
   $$('[data-ctclose]').forEach(b => b.onclick = () => {
     const nm = b.dataset.ctclose, x = ctMap.get(nm); if (!x) return;
     confirmBox(`قفل كشف «${nm}»؟ هيشمل ${x.count} تقرير من ${fmtDate(x.min)} لـ ${fmtDate(x.max)}. الكشف والإكسل هيجهزوا على طول، وتقدر تعيد فتح القفل في أي وقت قبل تقفيل الشهر.`).then(async (ok) => {
@@ -2450,6 +2431,67 @@ async function renderWeekly() {
       try { const r = await api.closeContractor(nm); toast(`اتقفل كشف ${nm} · ${r.no}`); render(); } catch (e) { toast(e.message || 'مشكلة'); }
     });
   });
+}
+
+/* تاب الكشوف المقفولة: مقاول → كشوفه المقفولة → فتح/طباعة/إكسل */
+async function renderClosedStatements() {
+  if (S.weeks == null) {
+    view.innerHTML = '<div class="card"><div class="hint">بيحمّل التقارير المنتهية…</div></div>';
+    await ensureWeeks();
+    if (S.tab !== 'closedst') return;
+  }
+  const reps = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
+  if (S.clSel) {
+    const cl = (S.closings || []).find(x => +x.id === +S.clSel);
+    const pool = cl ? reps.filter(r => r.closing && +r.closing.id === cl.id) : [];
+    if (cl && pool.length) {
+      return renderCtPeriod({
+        key: 'cl', name: cl.contractor, pool,
+        defFrom: cl.from_date, defTo: cl.to_date,
+        title: `قفل ${clNo(cl)} · ${esc(cl.contractor)}`,
+        subtitle: `من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)}`,
+        closing: cl,
+        back: () => { S.clSel = null; render(); window.scrollTo(0, 0); }
+      });
+    }
+    S.clSel = null;
+  }
+  const closings = (S.closings || []).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
+  const netOf = (cl) => { const stt = statementsIn(cl.list).find(s => s.name === cl.contractor); return stt ? Math.round(stt.net) : 0; };
+  const clCard = (cl) => `<div class="rep" data-cl="${cl.id}"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(netOf(cl))} ج · اتقفل ${fmtDate(String(cl.closed_at || '').slice(0, 10))}</div></div><span style="color:var(--muted)">‹</span></div>`;
+  if (S.closedCt) {
+    const nm = S.closedCt;
+    const mine = closings.filter(cl => cl.contractor === nm);
+    if (!mine.length) { S.closedCt = null; }
+    else {
+      const tot = mine.reduce((s, cl) => s + netOf(cl), 0);
+      const unpaid = mine.filter(cl => !cl.paid_at).length;
+      view.innerHTML = `
+        <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <button class="btn ghost small" id="csBack">→ التقارير المنتهية</button>
+          <div style="flex:1;min-width:150px"><b style="font-size:16px">${esc(nm)}</b><div class="hint">${mine.length} كشف مقفول · إجمالي المستحق ${fmt(tot)} ج${unpaid ? ` · ${unpaid} غير مدفوع` : ' · الكل مدفوع ✓'}</div></div>
+        </div>
+        ${mine.map(clCard).join('')}`;
+      $('#csBack').onclick = () => { S.closedCt = null; render(); window.scrollTo(0, 0); };
+      $$('[data-cl]').forEach(n => n.onclick = () => { S.clSel = +n.dataset.cl; render(); window.scrollTo(0, 0); });
+      return;
+    }
+  }
+  const byCt = new Map();
+  for (const cl of closings) {
+    if (!byCt.has(cl.contractor)) byCt.set(cl.contractor, { name: cl.contractor, count: 0, tot: 0, unpaid: 0 });
+    const x = byCt.get(cl.contractor); x.count++;
+    x.tot += netOf(cl);
+    if (!cl.paid_at) x.unpaid++;
+  }
+  const cts = Array.from(byCt.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">ك</span> التقارير المنتهية</h2>
+      <p class="hint" style="margin:-4px 0 0">كل مقاول اتقفل كشفه بيطلع هنا مع كشوفه: رقم القفل والمدة والمستحق وحالة السداد. دوس على المقاول وبعدين على الكشف عشان تفتحه أو تطبعه أو تصدّره إكسل. الكشوف دي بتتجمع في «التقفيل الشهري» وبتتأرشف مع شهرها.</p>
+    </div>
+    ${cts.length ? cts.map(x => `<div class="rep" data-csct="${esc(x.name)}"><div class="seq">${x.count}</div><div class="body"><div class="t">${esc(x.name)} ${x.unpaid ? `<span class="badge">${x.unpaid} غير مدفوع</span>` : '<span class="badge conf">الكل مدفوع ✓</span>'}</div><div class="m">${x.count} كشف مقفول · إجمالي المستحق ${fmt(x.tot)} ج</div></div><span style="color:var(--muted)">‹</span></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير منتهية لسه. أول ما تقفّل كشف مقاول من تاب «التقفيل» هيظهر هنا.</div></div>'}`;
+  $$('[data-csct]').forEach(n => n.onclick = () => { S.closedCt = n.dataset.csct; render(); window.scrollTo(0, 0); });
 }
 
 /* صفحة تقارير مقاول لفترة (من/إلى) مع طباعة وإكسل — بتتستخدم في الأسبوعي وقايمة التقارير */
@@ -2795,6 +2837,7 @@ function render() {
   else if (S.tab === 'dayclose') { if (S.role === 'ops' || S.role === 'admin') renderDayClose(); else renderForm(); }
   else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
   else if (S.tab === 'weekly') { if (S.role === 'accounting' || S.role === 'admin') renderWeekly(); else renderForm(); }
+  else if (S.tab === 'closedst') { if (S.role === 'accounting' || S.role === 'admin') renderClosedStatements(); else renderForm(); }
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
   else if (S.tab === 'archived') { if (S.role === 'accounting' || S.role === 'admin') renderArchived(); else renderForm(); }
   else if (S.tab === 'vault') renderVault();
