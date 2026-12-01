@@ -159,6 +159,8 @@ const api = {
     this.userSet = async (u, b) => call('PATCH', '/api/users/' + encodeURIComponent(u), b);
     this.userDel = async (u) => call('DELETE', '/api/users/' + encodeURIComponent(u));
     this.closeMonth = async (m) => { await call('POST', '/api/close-month', { month: m }); await this.refresh(); };
+    this.archived = async () => call('GET', '/api/archived');
+    this.allReports = async () => call('GET', '/api/reports?all=1');
     this.reopenMonth = async (m) => { await call('POST', '/api/reopen-month', { month: m }); await this.refresh(); };
     this.purgeMonth = async (m, word) => { const r = await call('POST', '/api/purge-month', { month: m, confirm: word }); await this.refresh(); return r.deleted; };
     this.restore = async (data) => (await call('POST', '/api/restore', data)).added;
@@ -368,7 +370,7 @@ function paintConn() {
   else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
 }
 const isTyping = () => { const el = document.activeElement; return !!el && view.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'); };
-function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock')) render(); }
+function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock' || S.tab === 'archived')) render(); }
 function renderIfPrices() { if (S.printing || isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip' || S.tab === 'pricing')) render(); }
 
 /* ================= pricing math ================= */
@@ -974,6 +976,7 @@ function exportModal(list) {
     <p>الملف بينزل على جهازك، وتقدر تفتحه بإكسيل أو تحتفظ به كنسخة احتياطية.</p>
     <div class="acts" style="flex-wrap:wrap">
       <button class="btn small gold" id="expCsv">إكسيل (CSV)</button>
+      ${seesMoney() ? '<button class="btn small gold" id="expXls">إكسل المقاولين (شيت باسم كل مقاول)</button>' : ''}
       <button class="btn small" id="expJson">JSON كامل</button>
       <button class="btn small ghost" id="impBtn">استيراد نسخة</button>
       <button class="btn small ghost" onclick="__closeModal()">إغلاق</button>
@@ -982,6 +985,13 @@ function exportModal(list) {
     <input type="file" id="impFile" accept="application/json,.json" hidden>`);
   const stamp = todayISO();
   $('#expCsv').onclick = () => { download(`equipment-reports-${stamp}.csv`, toCSV(list), 'text/csv;charset=utf-8'); closeModal(); toast('نزل ملف الإكسيل'); };
+  if ($('#expXls')) $('#expXls').onclick = async () => {
+    try {
+      const all = api.mode === 'server' ? await api.allReports() : (S.reports || []);
+      download(`contractors-${todayISO()}.xls`, contractorXls(all), 'application/vnd.ms-excel');
+      closeModal(); toast('نزل ملف إكسل المقاولين (شيت لكل مقاول)');
+    } catch (e) { toast(e.message || 'مشكلة'); }
+  };
   $('#expJson').onclick = () => { download(`equipment-reports-${stamp}.json`, JSON.stringify(list, null, 2), 'application/json'); closeModal(); toast('نزل ملف JSON'); };
   $('#impBtn').onclick = () => $('#impFile').click();
   $('#impFile').onchange = async (e) => {
@@ -1025,6 +1035,55 @@ function toCSV(list) {
   const esc2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   return '\uFEFF' + rows.map(r => r.map(esc2).join(',')).join('\r\n');
 }
+function contractorXls(reps, subtitle) {
+  const money = seesMoney();
+  const byCt = {};
+  reps.forEach(r => (r.contractors || []).forEach(c => { const k = (c.name || '').trim() || 'بدون اسم'; (byCt[k] = byCt[k] || []).push({ r, c }); }));
+  const used = new Set();
+  const sheetName = (n) => { let s = String(n).replace(/[\\/?*\[\]:]/g, ' ').trim().slice(0, 28) || 'مقاول'; const b = s; let i = 2; while (used.has(s)) s = (b.slice(0, 24) + ' ' + i++); used.add(s); return s; };
+  const cS = (v, st) => `<Cell${st ? ` ss:StyleID="${st}"` : ''}><Data ss:Type="String">${esc(v)}</Data></Cell>`;
+  const cN = (v, st) => `<Cell${st ? ` ss:StyleID="${st}"` : ''}><Data ss:Type="Number">${Number(v) || 0}</Data></Cell>`;
+  const cE = (st) => `<Cell${st ? ` ss:StyleID="${st}"` : ''}/>`;
+  const heads = ['التاريخ', 'رقم التقرير', 'الوردية', 'مكان العمل', 'العميل', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'خصم نقدي', 'توقفات'];
+  if (money) heads.push('سعر الساعة', 'المستحق');
+  heads.push('ملاحظات المعدة', 'الحالة');
+  const widths = [75, 52, 60, 95, 85, 95, 42, 48, 48, 60, 62, 55, 60, 50];
+  if (money) widths.push(65, 75);
+  widths.push(150, 80);
+  const stLbl = (s) => s === 'confirmed' ? 'معتمد' : s === 'canceled' ? 'ملغي' : s === 'rejected' ? 'مرفوض' : s === 'draft' ? 'مسودة' : 'بانتظار الاعتماد';
+  const names = Object.keys(byCt).sort((a, b) => a.localeCompare(b, 'ar'));
+  const nCols = heads.length;
+  const sheets = names.map(name => {
+    const rows = []; let tw = 0, tq = 0, tm = 0;
+    byCt[name].sort((x, y) => (x.r.date || '').localeCompare(y.r.date || '') || x.r.seq - y.r.seq).forEach(({ r, c }, i) => (c.rows || []).forEach(x => {
+      const cc = rowCalc(x, name);
+      tw += cc.work || 0; tq += cc.wait || 0; tm += Math.round(cc.money || 0);
+      const alt = rows.length % 2 ? 'alt' : '';
+      const cells = [cS(fmtDate(r.date), alt), cN(r.seq, alt), cS(shiftLabel(r), alt), cS(r.place || '', alt), cS(r.client || '', alt), cS(eqName(x), alt), cS(x.code || '', alt), cS(x.start || '—', alt), cS(x.end || '—', alt), cN(cc.work, 'n2' + (alt ? 'a' : '')), cN(cc.wait, 'n2' + (alt ? 'a' : '')), cN(num(x.discH), 'n2' + (alt ? 'a' : '')), cN(num(x.discCash), 'mn' + (alt ? 'a' : '')), cN(num(x.stop), 'n2' + (alt ? 'a' : ''))];
+      if (money) cells.push(cN(cc.dispRate, 'mn' + (alt ? 'a' : '')), cN(Math.round(cc.money), 'mn' + (alt ? 'a' : '')));
+      cells.push(cS((noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + (x.note || ''), alt), cS(stLbl(r.status) + (isArchived(r) ? ' · مؤرشف' : ''), alt));
+      rows.push('<Row>' + cells.join('') + '</Row>');
+    }));
+    const tot = [cS('الإجمالي', 'tot'), cE('tot'), cE('tot'), cE('tot'), cE('tot'), cE('tot'), cE('tot'), cE('tot'), cE('tot'), cN(Math.round(tw * 100) / 100, 'totn'), cN(Math.round(tq * 100) / 100, 'totn'), cE('tot'), cE('tot'), cE('tot')];
+    if (money) tot.push(cE('tot'), cN(Math.round(tm), 'totn'));
+    tot.push(cE('tot'), cE('tot'));
+    return `<Worksheet ss:Name="${esc(sheetName(name))}"><Table>${widths.map(w => `<Column ss:Width="${w}"/>`).join('')}<Row ss:Height="26">${cS('سيسكو ترانس · SESCO Trans', 'brand')}${''.padEnd(0)}${Array(nCols - 1).fill('<Cell ss:StyleID="brand"/>').join('')}</Row><Row ss:Height="20">${cS('كشف مقاول: ' + name + (subtitle ? ' · ' + subtitle : '') + ' · تصدير ' + fmtDate(todayISO()), 'sub')}${Array(nCols - 1).fill('<Cell ss:StyleID="sub"/>').join('')}</Row><Row>${heads.map(h => cS(h, 'hd')).join('')}</Row>${rows.join('')}<Row>${tot.join('')}</Row></Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions></Worksheet>`;
+  });
+  const styles = `<Styles>
+    <Style ss:ID="brand"><Font ss:Bold="1" ss:Size="15" ss:Color="#ffffff"/><Interior ss:Color="#0d2b45" ss:Pattern="Solid"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/></Style>
+    <Style ss:ID="sub"><Font ss:Bold="1" ss:Size="11" ss:Color="#ffffff"/><Interior ss:Color="#164a72" ss:Pattern="Solid"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/></Style>
+    <Style ss:ID="hd"><Font ss:Bold="1" ss:Color="#2a1f00"/><Interior ss:Color="#e0b73a" ss:Pattern="Solid"/><Alignment ss:Horizontal="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#b3891c"/></Borders></Style>
+    <Style ss:ID="alt"><Interior ss:Color="#eef2f7" ss:Pattern="Solid"/></Style>
+    <Style ss:ID="n2"><NumberFormat ss:Format="#,##0.##"/></Style>
+    <Style ss:ID="n2a"><NumberFormat ss:Format="#,##0.##"/><Interior ss:Color="#eef2f7" ss:Pattern="Solid"/></Style>
+    <Style ss:ID="mn"><NumberFormat ss:Format="#,##0"/></Style>
+    <Style ss:ID="mna"><NumberFormat ss:Format="#,##0"/><Interior ss:Color="#eef2f7" ss:Pattern="Solid"/></Style>
+    <Style ss:ID="tot"><Font ss:Bold="1"/><Interior ss:Color="#dbe3ee" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#0d2b45"/></Borders></Style>
+    <Style ss:ID="totn"><Font ss:Bold="1"/><NumberFormat ss:Format="#,##0.##"/><Interior ss:Color="#dbe3ee" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#0d2b45"/></Borders></Style>
+  </Styles>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<?mso-application progid="Excel.Sheet"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${styles}${sheets.join('') || '<Worksheet ss:Name="فاضي"><Table/></Worksheet>'}</Workbook>`;
+}
+
 function reportCard(r) {
   const t = r.totals || totalsOf(r);
   const contractors = (r.contractors || []).map(c => c.name).filter(Boolean).join(' · ');
@@ -1041,8 +1100,9 @@ function reportCard(r) {
     </div>`;
 }
 function openReport(id) {
-  const r = S.reports.find(x => x.id === id);
+  const r = S.reports.find(x => x.id === id) || (S.arch?.reports || []).find(x => x.id === id);
   if (!r) return;
+  const arch = isArchived(r);
   const t = seesMoney() ? totalsOf(r) : (r.totals || totalsOf(r));
   const moneyCols = seesMoney();
   const tdS = 'border:1px solid #e2e8f0;padding:4px;text-align:center';
@@ -1056,16 +1116,17 @@ function openReport(id) {
   const money = seesMoney() ? `<p><b>المستحق: ${fmt(t.money)} جنيه</b></p>` : '';
   const actions = [];
   actions.push(`<button class="btn small gold" id="mPrint">طباعة</button>`);
-  if ((S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small danger" id="mReject">رفض</button>`);
-  if ((S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'confirmed') actions.push(`<button class="btn small danger" id="mReroute">إعادة توجيه للموظف</button>`);
+  if (seesMoney()) actions.push(`<button class="btn small" id="mXls">إكسل</button>`);
+  if (!arch && (S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small danger" id="mReject">رفض</button>`);
+  if (!arch && (S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'confirmed') actions.push(`<button class="btn small danger" id="mReroute">إعادة توجيه للموظف</button>`);
   if (S.role === 'employee' && r.status === 'draft') actions.push(`<button class="btn small gold" id="mEdit">تعديل</button>`);
   if (S.role === 'employee' && r.status === 'rejected') actions.push(`<button class="btn small gold" id="mEdit">تعديل وإعادة إرسال</button>`);
-  if (S.role === 'admin' && adminSession()) {
+  if (!arch && S.role === 'admin' && adminSession()) {
     if (r.status !== 'confirmed' && r.status !== 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`);
     if (r.status !== 'canceled') actions.push(`<button class="btn small danger" id="mCancel">إلغاء التقرير</button>`);
   }
   actions.push(`<button class="btn small ghost" onclick="__closeModal()">إغلاق</button>`);
-  modal(`<h3>تقرير رقم ${fmtSeq(r.seq)} ${statusBadge(r.status)}</h3>
+  modal(`<h3>تقرير رقم ${fmtSeq(r.seq)} ${statusBadge(r.status)}${arch ? ' <span class="pill" style="background:#475569">مؤرشف</span>' : ''}</h3>
     <p class="hint">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '')} ${r.client ? '· ' + esc(r.client) : ''}</p>
     ${rowsHTML}
     <p style="margin-top:10px">ساعات العمل: <b>${fmt(t.work)}</b> · الانتظار: <b>${fmt(t.wait)}</b> · الخصم: <b>${fmt(t.discH)} ساعة</b></p>
@@ -1074,6 +1135,7 @@ function openReport(id) {
     ${r.status === 'rejected' ? `<p style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</p>` : ''}
     <div class="acts" style="margin-top:12px;flex-wrap:wrap">${actions.join('')}</div>`, 'wide');
   $('#mPrint').onclick = () => { closeModal(); printReport(r); };
+  if ($('#mXls')) $('#mXls').onclick = () => { download(`report-${fmtSeq(r.seq)}-contractors.xls`, contractorXls([r], 'تقرير رقم ' + fmtSeq(r.seq)), 'application/vnd.ms-excel'); toast('نزل ملف إكسل التقرير'); };
   if ($('#mConfirm')) $('#mConfirm').onclick = async () => { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('تم اعتماد التقرير'); };
   if ($('#mCancel')) $('#mCancel').onclick = async () => { await api.updateReport(r.id, { status: 'canceled' }); closeModal(); toast('اتلغى التقرير'); };
   if ($('#mReject')) $('#mReject').onclick = () => {
@@ -1803,6 +1865,58 @@ function renderOpsMonth(month, back) {
   $('#omPdf').onclick = () => { const t = document.title; document.title = `ops-report-${month}`; window.print(); document.title = t; };
   if (back) $('#omBack').onclick = () => { S.tab = 'close'; render(); };
 }
+async function renderArchived() {
+  if (api.mode === 'server' && !S.arch) {
+    view.innerHTML = '<div class="card"><div class="hint">بيحمّل الأرشيف…</div></div>';
+    try { S.arch = await api.archived(); } catch (e) { view.innerHTML = `<div class="card"><div class="empty">${esc(e.message || 'مشكلة في تحميل الأرشيف')}</div></div>`; return; }
+    if (S.tab !== 'archived' || S.printing) return;
+  }
+  let months, reps;
+  if (api.mode === 'server') {
+    months = (S.arch?.months || []);
+    reps = S.arch?.reports || [];
+  } else {
+    months = closedList().map(m => ({ month: m }));
+    reps = (S.reports || []).filter(isArchived);
+  }
+  const names = Array.from(new Set([...months.map(x => x.month), ...reps.map(r => monthOf(r))])).filter(Boolean).sort().reverse();
+  const info = (m) => months.find(x => x.month === m) || {};
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">أ</span> المؤرشف</h2>
+      <p class="hint" style="margin:-4px 0 0">الشهور المقفولة وتقاريرها. التقارير هنا للعرض والطباعة بس — «إرجاع الشهر» بينقل تقاريره تاني لقايمة التقارير النشطة عند الكل.</p>
+    </div>
+    ${names.length ? names.map(m => {
+      const list = reps.filter(r => monthOf(r) === m);
+      const inf = info(m);
+      return `<div class="card">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <div style="flex:1;min-width:140px"><b style="font-size:16px">${monthLabel(m)}</b>
+            <div class="hint">${list.length} تقرير${inf.closed_at ? ' · اتقفل ' + fmtDate(String(inf.closed_at).slice(0, 10)) : ''}${inf.closed_by ? ' · بواسطة ' + esc(inf.closed_by) : ''}</div></div>
+          <button class="btn small" data-xls="${m}">إكسل المقاولين</button>
+          <button class="btn small gold" data-rest="${m}">إرجاع الشهر للتقارير</button>
+        </div>
+        ${list.length ? `<div style="margin-top:10px">${list.map(r => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status)}</div>`).join('')}</div>` : '<div class="hint" style="margin-top:8px">مفيش تقارير محفوظة للشهر ده (ممكن تكون اتحذفت بعد الأرشفة).</div>'}
+      </div>`;
+    }).join('') : '<div class="card"><div class="empty">مفيش شهور مؤرشفة لسه. لما تقفل شهر من «الإقفال الشهري» هيظهر هنا.</div></div>'}
+  `;
+  $$('[data-arch]').forEach(n => n.onclick = () => openReport(n.dataset.arch));
+  $$('[data-xls]').forEach(n => n.onclick = () => {
+    const m = n.dataset.xls;
+    const list = reps.filter(r => monthOf(r) === m);
+    download(`contractors-${m}.xls`, contractorXls(list, 'شهر ' + monthLabel(m)), 'application/vnd.ms-excel');
+    toast('نزل ملف إكسل مقاولين ' + monthLabel(m));
+  });
+  $$('[data-rest]').forEach(n => n.onclick = () => {
+    const m = n.dataset.rest;
+    confirmBox(`إرجاع شهر ${monthLabel(m)} من الأرشيف؟ كل تقاريره هتظهر تاني في قايمة التقارير النشطة عند الحسابات والتشغيل والموظفين، وتقدر تقفله تاني في أي وقت.`).then(async (ok) => {
+      if (!ok) return;
+      try { await api.reopenMonth(m); S.arch = null; toast('الشهر رجع للتقارير النشطة'); render(); }
+      catch (e) { toast(e.message || 'مشكلة'); }
+    });
+  });
+}
+
 function renderClose() {
   const isAdm = S.role === 'admin' && !!adminSession();
   const all = S.reports || [];
@@ -1814,6 +1928,8 @@ function renderClose() {
   const live = reps.filter(r => r.status !== 'canceled');
   const unconf = live.filter(r => r.status !== 'confirmed').length;
   const sts = statementsFor(m);
+  const stmQ = (S.stmQuery || '').trim().toLowerCase();
+  const shownSts = sts.filter(st => !stmQ || st.name.toLowerCase().includes(stmQ));
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">ش</span> الإقفال الشهري</h2>
@@ -1829,8 +1945,9 @@ function renderClose() {
     </div>
     <div class="card">
       <h2><span class="n">١</span> كشوف المقاولين</h2>
-      ${sts.length ? sts.map(st => `<div class="rep" data-stm="${esc(st.name)}"><div class="seq">${st.rows.length}</div><div class="body"><div class="t">${esc(st.name)}</div>
-        <div class="m">عمل ${fmt(st.work)} س · خصم ${fmt(st.discH)} س / ${fmt(Math.round(st.discCash))} ج · <b>${fmt(Math.round(st.net))} ج</b>${st.unpriced ? ` · <span style="color:#b42318">⚠ ${st.unpriced} بدون سعر</span>` : ''}</div></div></div>`).join('') : '<div class="empty">مفيش تقارير في الشهر ده.</div>'}
+      ${sts.length > 1 ? `<div class="field" style="margin-bottom:8px"><input id="stmQ" value="${esc(S.stmQuery || '')}" placeholder="فلتر باسم المقاول…"></div>` : ''}
+      ${sts.length ? shownSts.map(st => { const rc = new Set(st.rows.map(x => x.seq)).size; return `<div class="rep" data-stm="${esc(st.name)}"><div class="seq" title="عدد التقارير">${rc}</div><div class="body"><div class="t">${esc(st.name)}</div>
+        <div class="m">${rc} تقرير · ${st.rows.length} معدة · عمل ${fmt(st.work)} س · خصم ${fmt(st.discH)} س / ${fmt(Math.round(st.discCash))} ج · <b>${fmt(Math.round(st.net))} ج</b>${st.unpriced ? ` · <span style="color:#b42318">⚠ ${st.unpriced} بدون سعر</span>` : ''}</div></div></div>`; }).join('') || '<div class="empty">مفيش مقاول بالاسم ده.</div>' : '<div class="empty">مفيش تقارير في الشهر ده.</div>'}
       <div style="display:flex;gap:8px;margin-top:6px">
         <button class="btn gold small" id="clAll" ${sts.length ? '' : 'disabled'}>تحميل PDF للحسابات</button>
         <button class="btn small" id="clOps" ${live.length ? '' : 'disabled'}>PDF التشغيل (بدون أسعار)</button>
@@ -1849,6 +1966,7 @@ function renderClose() {
       ${closed && isAdm && api.mode === 'server' ? '<a class="btn small" style="display:block;margin-top:8px;text-align:center" href="/api/archive-file?month=' + m + '">تحميل الأرشيف المشفر (شبكة أمان)</a>' : ''}
     </div>`;
   $('#clMonth').onchange = (e) => { S.closeMonth = e.target.value; renderClose(); };
+  if ($('#stmQ')) $('#stmQ').oninput = (e) => { S.stmQuery = e.target.value; const pos = e.target.selectionStart; renderClose(); const el = $('#stmQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $$('[data-stm]').forEach(n => n.onclick = () => renderStatements(m, n.dataset.stm));
   if ($('#clOps')) $('#clOps').onclick = () => renderOpsMonth(m, true);
   if ($('#clAll')) $('#clAll').onclick = () => renderStatements(m);
@@ -2138,6 +2256,7 @@ function render() {
   else if (S.tab === 'dayclose') { if (S.role === 'ops' || S.role === 'admin') renderDayClose(); else renderForm(); }
   else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
+  else if (S.tab === 'archived') { if (S.role === 'accounting' || S.role === 'admin') renderArchived(); else renderForm(); }
   else if (S.tab === 'vault') renderVault();
   else if (S.tab === 'admin') { if (adminSession()) renderAdminPanel(); else renderAdminLogin(); }
   view.querySelectorAll('input:not([autocomplete])').forEach(i => { i.setAttribute('autocomplete', 'off'); i.setAttribute('autocorrect', 'off'); i.setAttribute('autocapitalize', 'off'); i.setAttribute('spellcheck', 'false'); });
@@ -2149,6 +2268,7 @@ $('#tabs').addEventListener('click', (e) => {
   S.printing = false; S.tab = b.dataset.tab;
   S.stockRep = '';
   if (S.tab === 'equip' || S.tab === 'pricing') S.eqView = null;
+  if (S.tab === 'archived') S.arch = null;
   render();
 });
 view.addEventListener('click', (e) => {
