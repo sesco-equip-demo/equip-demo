@@ -398,7 +398,7 @@ function paintConn() {
   else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
 }
 const isTyping = () => { const el = document.activeElement; return !!el && view.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'); };
-function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock' || S.tab === 'archived' || S.tab === 'home' || S.tab === 'weekly' || S.tab === 'closedst' || S.tab === 'close')) render(); }
+function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock' || S.tab === 'archived' || S.tab === 'home' || S.tab === 'weekly' || S.tab === 'closedst' || S.tab === 'close' || S.tab === 'dups')) render(); }
 function renderIfPrices() { if (S.printing || isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip' || S.tab === 'pricing')) render(); }
 
 /* ================= pricing math ================= */
@@ -591,6 +591,29 @@ function renderChrome() {
   };
 }
 
+/* ================= تقارير مكررة: كشف المجموعات ================= */
+function findDupGroups(reps) {
+  const dup = new Map();
+  for (const r of reps) {
+    if (r.status === 'rejected') continue;
+    for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
+      const k = [r.date, r.shift, normName(r.place || ''), normName(c.name || ''), normName(eqName(x))].join('|');
+      if (!dup.has(k)) dup.set(k, new Map());
+      const m = dup.get(k);
+      if (!m.has(r.id)) m.set(r.id, { r, cname: c.name, eq: eqName(x).trim(), works: [] });
+      m.get(r.id).works.push(+rowCalc(x, c.name).work || 0);
+    }
+  }
+  const out = [];
+  for (const [, m] of dup) {
+    if (m.size < 2) continue;
+    const ws = [...m.values()].flatMap(z => z.works);
+    if (ws.length > 1 && Math.max(...ws) - Math.min(...ws) > 1) continue;
+    out.push([...m.values()].sort((a, b) => a.r.seq - b.r.seq));
+  }
+  return out;
+}
+
 /* ================= الرئيسية: ملخص + تنبيهات + بحث ================= */
 function renderHome() {
   const money = seesMoney();
@@ -609,22 +632,16 @@ function renderHome() {
       if (w > 14) alerts.push({ id: r.id, icon: '!', txt: `ساعات غير معتادة: «${eqName(x)}» شغالة ${fmt(w)} ساعة في تقرير #${fmtSeq(r.seq)} (${fmtDate(r.date)})` });
     }
   }
-  const dup = new Map();
-  for (const r of all) {
-    if (r.status === 'rejected') continue;
-    for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
-      const k = [r.date, r.shift, normName(r.place || ''), normName(eqName(x))].join('|');
-      if (!dup.has(k)) dup.set(k, []);
-      dup.get(k).push(r);
+  if (S.role === 'accounting' || S.role === 'ops' || S.role === 'admin') {
+    const byCt = new Map();
+    for (const g of findDupGroups(all)) {
+      const ct = g[0].cname || 'بدون مقاول';
+      if (!byCt.has(ct)) byCt.set(ct, []);
+      byCt.get(ct).push(g);
     }
-  }
-  const seenDup = new Set();
-  for (const [, rs] of dup) {
-    if (new Set(rs.map(r => r.id)).size < 2) continue;
-    for (const r of rs) {
-      if (seenDup.has(r.id)) continue;
-      seenDup.add(r.id);
-      alerts.push({ id: r.id, icon: 'x', txt: `احتمال تقرير مكرر: #${fmtSeq(r.seq)} (${fmtDate(r.date)}) — نفس التاريخ والوردية والمكان والمعدة في تقرير تاني` });
+    for (const [ct, gs] of byCt) {
+      const nReps = gs.reduce((s, g) => s + g.length, 0);
+      alerts.push({ dupct: ct, icon: 'x', txt: `احتمال تقارير مكررة: المقاول «${ct}» — ${gs.length > 1 ? gs.length + ' مجموعات' : 'مجموعة واحدة'} (${nReps} تقرير). دوس للمراجعة` });
     }
   }
   const q = (S.homeQ || '').trim();
@@ -652,10 +669,90 @@ function renderHome() {
         ${money ? `<div class="field"><label>معدات بدون سعر</label><div><b style="color:${unpriced ? '#b3261e' : '#12805c'}">${unpriced}</b></div></div>` : ''}
       </div></div>
     ${alerts.length ? `<div class="card"><h2>تنبيهات ذكية <span class="pill" style="margin-inline-start:6px">${alerts.length}</span></h2>
-      ${alerts.slice(0, 10).map(a => `<div class="rep" data-rep="${a.id}" style="border-inline-start:5px solid #b8860b"><div class="seq">${a.icon}</div><div class="body"><div class="t" style="font-size:13.5px">${esc(a.txt)}</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}</div>` : ''}
+      ${alerts.slice(0, 10).map(a => `<div class="rep alrt" ${a.dupct ? `data-dupct="${esc(a.dupct)}"` : `data-rep="${a.id}"`} style="border-inline-start:5px solid #b8860b"><div class="seq">${a.icon}</div><div class="body"><div class="t">${esc(a.txt)}</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}</div>` : ''}
     <div class="card"><h2>أحدث التقارير</h2>${recent.length ? recent.map(rowH).join('') : '<div class="empty">مفيش تقارير لسه.</div>'}</div>`}`;
   $('#homeQ').oninput = (e) => { S.homeQ = e.target.value; const pos = e.target.selectionStart; renderHome(); const el = $('#homeQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  $$('[data-dupct]').forEach(n => n.onclick = () => { S.dupCt = n.dataset.dupct; S.tab = 'dups'; renderChrome(); render(); window.scrollTo(0, 0); });
+}
+
+/* ================= تقارير مكررة: صفحة المراجعة (حسابات/تشغيل/أدمن) ================= */
+function renderDups() {
+  const ct = S.dupCt || '';
+  const all = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
+  let groups = findDupGroups(all);
+  if (ct) groups = groups.filter(g => normName(g[0].cname || '') === normName(ct));
+  groups.sort((a, b) => b[0].r.seq - a[0].r.seq);
+  view.innerHTML = `
+    <div class="card"><h2><span class="n">م</span> تقارير محتملة التكرار ${ct ? '— «' + esc(ct) + '»' : ''}</h2>
+      <p class="hint">المجموعة = نفس المقاول + المعدة + التاريخ + الوردية + المكان + ساعات متقاربة. رجّع المجموعة للموظف يختار الصحيح، أو احذف تقرير بعينه. كل حركة بتتسجل في سجل الحركات.</p>
+      <button class="btn small ghost" id="dupBack">‹ رجوع للرئيسية</button></div>
+    ${groups.length ? groups.map(g => {
+      const returned = g.some(z => z.r.status === 'dup_returned');
+      const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
+      return `<div class="card"><h2>${esc(g[0].eq)} · ${fmtDate(g[0].r.date)} · ${shiftLabel(g[0].r)} · ${esc(g[0].r.place || '')}</h2>
+        <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة</p>
+        ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div>`).join('')}
+        <button class="btn gold" data-dupret="${g.map(z => z.r.id).join(',')}" ${returned ? 'disabled' : ''} style="width:100%;margin-top:6px">${returned ? 'اترجعت للموظف ✓ مستني اختياره' : 'رجّع المجموعة للموظف يختار الصحيح'}</button>
+      </div>`; }).join('') : '<div class="card"><div class="empty">مفيش تقارير مكررة هنا. 👌</div></div>'}
+  `;
+  $('#dupBack').onclick = () => { S.tab = 'home'; S.dupCt = ''; renderChrome(); render(); };
+  $$('[data-rep]').forEach(n => n.onclick = (e) => { if (e.target.closest('[data-dupdel]')) return; openReport(n.dataset.rep); });
+  $$('[data-dupdel]').forEach(b => b.onclick = (e) => {
+    e.stopPropagation();
+    const r = S.reports.find(x => x.id === b.dataset.dupdel);
+    modal(`<h3>حذف التقرير رقم ${fmtSeq(r ? r.seq : 0)}</h3><p class="hint">التقرير هيتلغى ويتشال من التقفيل والحسابات، والحركة هتتسجل باسمك. اكتب «حذف» للتأكيد.</p>
+      <div class="field"><input id="ddSure" placeholder="حذف"></div>
+      <div class="acts" style="margin-top:10px"><button class="btn small danger" id="ddGo">تأكيد الحذف</button><button class="btn small ghost" onclick="__closeModal()">إلغاء</button></div>`);
+    $('#ddGo').onclick = async () => {
+      if (($('#ddSure').value || '').trim() !== 'حذف') return toast('اكتب «حذف» للتأكيد');
+      try { await api.call('POST', '/api/dup-action', { action: 'delete', ids: [b.dataset.dupdel] }); closeModal(); toast('اتحذف التقرير'); await api.refresh(); renderDups(); }
+      catch (err) { toast(err.message || 'حصل خطأ'); }
+    };
+  });
+  $$('[data-dupret]').forEach(btn => btn.onclick = async () => {
+    const ids = btn.dataset.dupret.split(',');
+    modal(`<h3>إرجاع ${ids.length} تقرير للموظف</h3><p class="hint">التقارير هتظهر للموظف صاحبها عشان يختار الصحيح. اللي هيختاره يرجع «بانتظار الاعتماد» والباقي يتحذف. متأكد؟</p>
+      <div class="acts" style="margin-top:10px"><button class="btn small gold" id="drGo">أيوه، رجّعها</button><button class="btn small ghost" onclick="__closeModal()">إلغاء</button></div>`);
+    $('#drGo').onclick = async () => {
+      try { await api.call('POST', '/api/dup-action', { action: 'return', ids }); closeModal(); toast('اترجعت للموظف'); await api.refresh(); renderDups(); }
+      catch (err) { toast(err.message || 'حصل خطأ'); }
+    };
+  });
+}
+
+/* ================= تقارير مكررة: اختيار الصحيح (الموظف) ================= */
+function renderDupResolve(rid) {
+  const r0 = S.reports.find(r => r.id === rid);
+  if (!r0) { S.dupRes = ''; S.dupKeep = ''; render(); return; }
+  const keyOf = (r) => { const c = (r.contractors || [])[0] || {}; const x = (c.rows || [])[0] || {}; return [r.date, r.shift, normName(r.place || ''), normName(c.name || ''), normName(eqName(x))].join('|'); };
+  const group = S.reports.filter(r => r.status === 'dup_returned' && keyOf(r) === keyOf(r0)).sort((a, b) => a.seq - b.seq);
+  if (!group.length) { S.dupRes = ''; S.dupKeep = ''; toast('المجموعة اتحلّت'); render(); return; }
+  if (!S.dupKeep || !group.some(r => r.id === S.dupKeep)) S.dupKeep = '';
+  view.innerHTML = `
+    <div class="card" style="border:2px solid #b8860b"><h2><span class="n">✓</span> اختار التقرير الصحيح</h2>
+      <p class="hint">التقارير دي متشابهة (نفس المقاول والمعدة والتاريخ والوردية والمكان). دوس على الصحيح — هيرجع «بانتظار الاعتماد» والباقي هيتحذف ويتسجل.</p></div>
+    ${group.map(r => { const t = totalsOf(r); return `<div class="rep" data-keep="${r.id}" style="${S.dupKeep === r.id ? 'border:2px solid #12805c;background:#f0fdf7' : ''}">
+      <div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(r.seq)} · ${fmt(t.work)} ساعة</div>
+      <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '')} · ${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · '))}</div></div>
+      <span style="font-size:20px">${S.dupKeep === r.id ? '✅' : '⚪'}</span></div>`; }).join('')}
+    <div class="card"><button class="btn gold" id="dupGo" style="width:100%" ${S.dupKeep ? '' : 'disabled'}>اعتمد المحدد وامسح الباقي</button>
+      <button class="btn ghost" id="dupCancel" style="width:100%;margin-top:8px">رجوع</button></div>`;
+  $$('[data-keep]').forEach(n => n.onclick = () => { S.dupKeep = n.dataset.keep; renderDupResolve(rid); });
+  $('#dupCancel').onclick = () => { S.dupRes = ''; S.dupKeep = ''; render(); };
+  $('#dupGo').onclick = () => {
+    if (!S.dupKeep) return;
+    const keep = group.find(r => r.id === S.dupKeep);
+    modal(`<h3>تأكيد الاختيار</h3><p>هتختار تقرير رقم ${fmtSeq(keep.seq)} كصحيح، وباقي ${group.length - 1} تقرير هيتحذفوا. متأكد؟</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small gold" id="dupSure">أيوه متأكد</button></div>`);
+    $('#dupSure').onclick = async () => {
+      try {
+        await api.call('POST', '/api/dup-action', { action: 'resolve', ids: group.map(r => r.id), keepId: S.dupKeep });
+        closeModal(); toast('الصحيح رجع للاعتماد والباقي اتحذف');
+        S.dupRes = ''; S.dupKeep = ''; await api.refresh(); render();
+      } catch (e) { toast(e.message || 'حصل خطأ'); }
+    };
+  };
 }
 
 /* ================= form ================= */
@@ -1013,7 +1110,7 @@ const ctNamesAll = () => {
   return Array.from(s).sort((a, b) => a.localeCompare(b, 'ar'));
 };
 function visibleReports() {
-  const all = (S.reports || []).filter(r => (S.role === 'employee' || !isArchived(r)) && !r.weekClosed);
+  const all = (S.reports || []).filter(r => (S.role === 'employee' || !isArchived(r)) && (!r.weekClosed || (S.role === 'employee' && r.status === 'dup_returned')));
   if (S.role === 'employee') return all.filter(r => S.srv ? r.createdBy === S.srv.username : (r.employee?.name || '') === S.me.name);
   if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => c.name === S.me.contractor));
   return all;
@@ -1023,9 +1120,10 @@ function statusBadge(s) {
   if (s === 'confirmed') return '<span class="badge conf">معتمد</span>';
   if (s === 'canceled') return '<span class="badge canc">ملغي</span>';
   if (s === 'rejected') return '<span class="badge canc">مرفوض</span>';
+  if (s === 'dup_returned') return '<span class="badge" style="background:#fff4e0;color:#b8860b">مُرجعة للتكرار</span>';
   return '<span class="badge sub">بانتظار الاعتماد</span>';
 }
-const STATUS_ORDER = { submitted: 0, rejected: 1, confirmed: 2, canceled: 3 };
+const STATUS_ORDER = { submitted: 0, dup_returned: 1, rejected: 2, confirmed: 3, canceled: 4 };
 const rejectedMine = () => visibleReports().filter(r => r.status === 'rejected');
 function updateBadges() {
   const t = document.querySelector('[data-tab=rejected]');
@@ -2169,16 +2267,22 @@ function startEdit(id) {
 }
 const editBtn = (r) => `<button class="btn small gold" data-startedit="${r.id}" style="margin:-4px 0 10px;width:100%">تعديل التقرير</button>`;
 function renderMine() {
+  if (S.dupRes) { renderDupResolve(S.dupRes); return; }
+  const dupRet = visibleReports().filter(r => r.status === 'dup_returned');
   const drafts = visibleReports().filter(r => r.status === 'draft');
   const groups = shiftGroups(drafts);
   view.innerHTML = `
     <div class="card"><h2 style="margin:0 0 6px">تقاريري <span class="pill" style="margin-inline-start:6px">${drafts.length}</span></h2>
       <p class="hint" style="margin:0">التقارير اللي كتبتها ولسه ما اتبعتتش للتشغيل. تقدر تفتح أي تقرير وتعدّل فيه. لما تخلص الوردية اضغط «تقفيل الوردية» وكلها هتتبعت للتشغيل.</p></div>
+    ${dupRet.length ? `<div class="card" style="border:2px solid #b8860b"><h2>⏪ تقارير مُرجعة عشان التكرار (${dupRet.length})</h2>
+      <p class="hint">الحسابات/التشغيل لقوا التقارير دي متشابهة. افتح المجموعة واختار التقرير الصحيح — اللي تختاره يرجع للاعتماد والباقي يتحذف.</p>
+      ${dupRet.map(r => `<div class="rep" data-dupres="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '')}</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}</div>` : ''}
     ${groups.length ? groups.map(g => `<div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${fmtDate(g.date)} · ${shiftName(g.shift)} <span class="pill">${g.reps.length}</span></b>
       <button class="btn small" data-closeshift="${g.key}">تقفيل الوردية</button></div>
       <div style="margin-top:8px">${g.reps.map(r => reportCard(r) + editBtn(r)).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير محفوظة. التقرير اللي تسلّمه هيظهر هنا لحد ما تقفل الوردية.</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  $$('[data-dupres]').forEach(n => n.onclick = () => { S.dupRes = n.dataset.dupres; render(); window.scrollTo(0, 0); });
   $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
   $$('[data-closeshift]').forEach(b => b.onclick = () => {
     const g = groups.find(x => x.key === b.dataset.closeshift); if (!g) return;
@@ -2944,6 +3048,7 @@ function render() {
   else if (S.tab === 'dayclose') { if (S.role === 'ops' || S.role === 'admin') renderDayClose(); else renderForm(); }
   else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
   else if (S.tab === 'weekly') { if (S.role === 'accounting' || S.role === 'admin') renderWeekly(); else renderForm(); }
+  else if (S.tab === 'dups') { if (S.role === 'accounting' || S.role === 'ops' || S.role === 'admin') renderDups(); else renderHome(); }
   else if (S.tab === 'closedst') { if (S.role === 'accounting' || S.role === 'admin') renderClosedStatements(); else renderForm(); }
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
   else if (S.tab === 'archived') { if (S.role === 'accounting' || S.role === 'admin') renderArchived(); else renderForm(); }
