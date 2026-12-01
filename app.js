@@ -543,7 +543,7 @@ function renderForm() {
       <h2><span class="n">٢</span> المقاولين والمعدات</h2>
       <p class="hint" style="margin:-4px 0 10px">المقاول وعدد معداته في قسم لوحده، وتحته جدول المعدات.</p>
       ${d.contractors.map((c, ci) => contractorCard(c, ci)).join('')}
-      <button class="btn ghost small" id="addContractor" style="width:100%">+ إضافة مقاول تاني</button>
+      ${(!d.editingId || d.editingStatus === 'draft') && d.contractors.length < 2 ? '<button class="btn ghost small" id="addContractor" style="width:100%">+ مقاول تاني (تقرير جديد)</button><div class="hint" style="margin-top:6px">بيحفظ التقرير ده، ويفتح تقرير جديد للمقاول التاني بنفس البيانات العامة والتوقيع.</div>' : ''}
     </div>
 
     <div class="card">
@@ -576,7 +576,7 @@ function renderForm() {
   };
   recalc();
   $$('[data-shift]').forEach(b => b.onclick = () => { d.shift = b.dataset.shift; renderForm(); });
-  $('#addContractor').onclick = () => { d.contractors.push({ name: '', rows: [newRow()] }); renderForm(); };
+  if ($('#addContractor')) $('#addContractor').onclick = () => submitReport(true);
   $$('[data-addrow]').forEach(b => b.onclick = () => {
     const ci = +b.dataset.addrow;
     const rows = d.contractors[ci].rows;
@@ -738,7 +738,7 @@ function reviewReport() {
 }
 
 /* ================= submit ================= */
-async function submitReport() {
+async function submitReport(andNext) {
   const d = S.draft;
   const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
   if (!d.contractors.some(c => c.name.trim())) { toast('اكتب اسم المقاول'); return; }
@@ -770,6 +770,15 @@ async function submitReport() {
     if (asDraft) rep.status = 'draft';
     if (d.editingId) { const { seq: _s, createdBy: _c, ...fields } = rep; await api.updateReport(d.editingId, { ...fields, status: asDraft ? 'draft' : 'submitted' }); } else await api.addReport(rep);
     const wasEdit = !!d.editingId;
+    if (andNext === true) {
+      const nd = newDraft();
+      Object.assign(nd, { date: d.date, shift: d.shift, shiftStart: d.shiftStart || '', shiftEnd: d.shiftEnd || '', place: d.place, client: d.client, cargo: d.cargo, supervisor: d.supervisor, employeeName: d.employeeName, employeePhone: d.employeePhone, signature: d.signature });
+      S.draft = nd;
+      toast(`اتحفظ التقرير رقم ${seq}. كمّل بالمقاول التاني`);
+      if (asDraft) renderChrome();
+      renderForm(); window.scrollTo(0, 0);
+      return;
+    }
     S.draft = newDraft();
     if (asDraft) S.tab = 'mine';
     modal(`<h3>${asDraft ? `اتحفظ التقرير رقم ${seq} ✅` : (wasEdit ? `اتبعت التقرير رقم ${seq} تاني للتشغيل ✅` : `اتسلم التقرير رقم ${seq} ✅`)}</h3>
@@ -842,6 +851,10 @@ function approveAllFlow() {
 }
 function renderList() {
   let list = visibleReports();
+  const everySeq = new Set((S.reports || []).map(r => r.seq));
+  const maxSeq = (S.reports || []).reduce((m, r) => Math.max(m, r.seq || 0), 0);
+  const gaps = []; for (let i = 1; i < maxSeq; i++) if (!everySeq.has(i)) gaps.push(i);
+  const seqQ = String(S.seqQ || '').replace(/[٠-٩]/g, ch => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch))).replace(/\D/g, '');
   if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
   if (S.role === 'ops') list = list.filter(r => !r.dayClosed && (r.status === 'submitted' || r.status === 'rejected'));
   if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
@@ -852,6 +865,7 @@ function renderList() {
   const places = Object.keys(placeCounts).sort((a, b) => placeCounts[b] - placeCounts[a] || a.localeCompare(b, 'ar'));
   if (S.placeFilter && !placeCounts[S.placeFilter]) S.placeFilter = '';
   const allList = list;
+  if (seqQ) list = list.filter(r => String(r.seq).includes(seqQ));
   if (S.placeFilter) list = list.filter(r => placeOf(r) === S.placeFilter);
   const chips = places.length || S.placeFilter ? `
     <div class="card" style="padding:10px"><div class="hint" style="margin:0 0 6px">فلتر حسب المكان</div>
@@ -869,10 +883,13 @@ function renderList() {
         <button class="btn ghost small" id="refresh">تحديث</button>
       </div>
     </div>
+    ${S.role !== 'employee' ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>بحث برقم التسلسل</label><input id="seqQ" inputmode="numeric" value="${esc(S.seqQ || '')}" placeholder="اكتب رقم التقرير، مثال: 10"></div>
+      <div class="hint" style="margin:8px 0 0">${gaps.length ? `أرقام ناقصة بين 1 و${maxSeq}: <b style="color:#b42318">${gaps.join('، ')}</b> (ممكن تكون مسودة لسه ما اتبعتتش)` : `مفيش أرقام ناقصة (من 1 لـ ${maxSeq})`}</div></div>` : ''}
     ${chips}
     ${list.length ? ((S.role === 'ops' || S.role === 'admin') && list.some(r => r.resubmitted && r.status === 'submitted') ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${list.filter(r => r.resubmitted && r.status === 'submitted').length}</span><div class="hint" style="margin:2px 0 0">تقارير اترفضت وعدّلها الموظف وبعتها تاني.</div></div>${list.filter(r => r.resubmitted && r.status === 'submitted').map(r => reportCard(r)).join('')}<div class="card" style="padding:10px"><b>باقي التقارير</b></div>${list.filter(r => !(r.resubmitted && r.status === 'submitted')).map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش غيرها.</div></div>'}` : list.map(r => reportCard(r)).join('')) : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
   $$('[data-place]').forEach(b => b.onclick = () => { S.placeFilter = b.dataset.place; renderList(); });
+  if ($('#seqQ')) $('#seqQ').oninput = (e) => { S.seqQ = e.target.value; const pos = e.target.selectionStart; renderList(); const el = $('#seqQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
   if ($('#apAll')) $('#apAll').onclick = approveAllFlow;
   $('#refresh').onclick = () => { api.mode === 'local' ? api._emitLocal() : renderList(); toast('اتحدث'); };
