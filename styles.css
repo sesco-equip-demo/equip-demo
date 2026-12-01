@@ -144,6 +144,8 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 @keyframes up{from{transform:translateY(10px);opacity:0}to{transform:none;opacity:1}}
 .modal{position:fixed;inset:0;z-index:50;background:rgba(10,25,40,.45);display:grid;place-items:center;padding:18px}
 .modal .box{background:#fff;border-radius:18px;padding:18px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(10,25,40,.35)}
+.modal .box.wide{max-width:min(1100px,95vw);max-height:92vh;overflow:auto}
+.modal .box.wide table{margin-inline:auto}
 .modal h3{margin:0 0 8px;font-size:16px;color:var(--navy)}
 .modal p{margin:0 0 14px;font-size:13.5px;color:#334155}
 .modal .acts{display:flex;gap:8px;justify-content:flex-start}
