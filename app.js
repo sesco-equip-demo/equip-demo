@@ -367,8 +367,9 @@ function paintConn() {
   else if (api.online) { dot.className = 'dot on'; txt.textContent = 'متصل · قاعدة بيانات مشتركة'; }
   else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
 }
-function renderIfList() { updateBadges(); if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock')) render(); }
-function renderIfPrices() { if (S.role && (S.tab === 'prices' || S.tab === 'equip')) render(); }
+const isTyping = () => { const el = document.activeElement; return !!el && view.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'); };
+function renderIfList() { updateBadges(); if (isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock')) render(); }
+function renderIfPrices() { if (isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip')) render(); }
 
 /* ================= pricing math ================= */
 const eqName = (x) => (x.type || '') + (x.model ? ' – ' + x.model : '');
@@ -380,7 +381,31 @@ function rateOfRow(r) {
   return { work: 0, wait: 0 };
 }
 const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
-const contractorsAll = () => Array.from(new Set([...(S.contractors || []), ...(S.equipment || []).map(e => e.contractor)])).sort((x, y) => x.localeCompare(y, 'ar'));
+function reportDerived() {
+  const m = new Map();
+  for (const r of (S.reports || [])) {
+    if (r.status === 'canceled') continue;
+    for (const c of (r.contractors || [])) {
+      const cn = (c.name || '').trim(); if (!cn) continue;
+      if (!m.has(cn)) m.set(cn, new Map());
+      const em = m.get(cn);
+      for (const x of (c.rows || [])) {
+        const t = (x.type || '').trim(); if (!t) continue;
+        const nm = eqName(x).trim() || t;
+        const key = (t + '|' + (x.model || '') + '|' + (x.code || '')).toLowerCase();
+        if (!em.has(key)) em.set(key, { name: nm, type: t, code: x.code || '' });
+      }
+    }
+  }
+  return m;
+}
+const derivedEquipFor = (name) => {
+  const d = reportDerived().get(name);
+  if (!d) return [];
+  const master = (S.equipment || []).filter(e => e.contractor === name);
+  return [...d.values()].filter(x => !master.some(e => (e.name || '').trim().toLowerCase() === x.name.trim().toLowerCase() || ((x.code || '') !== '' && (e.code || '') === x.code && (e.type || '') === x.type)));
+};
+const contractorsAll = () => Array.from(new Set([...(S.contractors || []), ...(S.equipment || []).map(e => e.contractor), ...reportDerived().keys()])).sort((x, y) => x.localeCompare(y, 'ar'));
 function parseTime(t) {
   if (t == null) return null;
   let s = String(t).trim().toLowerCase();
@@ -1121,7 +1146,7 @@ function renderEquip() {
 function renderContractorsList() {
   const names = contractorsAll();
   const q = (S.eqQuery || '').trim().toLowerCase();
-  const cnt = (n) => (S.equipment || []).filter(e => e.contractor === n).length;
+  const cnt = (n) => (S.equipment || []).filter(e => e.contractor === n).length + derivedEquipFor(n).length;
   const shown = names.filter(n => !q || n.toLowerCase().includes(q));
   view.innerHTML = `
     <div class="card">
@@ -1139,6 +1164,7 @@ function renderContractorsList() {
 }
 function renderContractorEquip(name) {
   const list = (S.equipment || []).filter(e => e.contractor === name).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
+  const extra = derivedEquipFor(name).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;gap:10px">
       <button class="btn ghost small" id="eqBack">→ المقاولين</button>
@@ -1158,6 +1184,15 @@ function renderContractorEquip(name) {
       <button class="btn gold" id="eqAdd" style="width:100%;margin-top:10px">إضافة المعدة</button>
     </div>
     <div class="card"><h2>معدات ${esc(name)}</h2>
+      ${extra.length ? extra.map((x, xi) => `<div class="eq eqrow" style="background:#fff8e6">
+        <div class="hint" style="margin-bottom:6px">من التقارير — سجّل سعرها عشان التقارير الجديدة تلقطه تلقائي</div>
+        <div class="grid">
+          <div class="field"><label>المعدة</label><input value="${esc(x.name)}" disabled></div>
+          <div class="field"><label>الكود</label><input value="${esc(x.code || '')}" disabled></div>
+          <div class="field"><label>سعر العمل / ساعة</label><input data-dwork="${xi}" inputmode="decimal"></div>
+          <div class="field"><label>سعر الانتظار / ساعة</label><input data-dwait="${xi}" inputmode="decimal" placeholder="نص السعر"></div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small gold" data-dsave="${xi}">حفظ السعر</button></div></div>`).join('') : ''}
       ${list.length ? list.map(e => `<div class="eq eqrow" data-eid="${esc(e.id)}" style="background:#fff">
         <div class="grid">
           <div class="field"><label>اسم / موديل</label><input data-f="name" value="${esc(e.name)}"></div>
@@ -1181,6 +1216,13 @@ function renderContractorEquip(name) {
       toast('اتضافت المعدة'); renderEquip();
     } catch (e) { toast(e.message || 'مشكلة'); }
   };
+  $$('[data-dsave]').forEach(b => b.onclick = async () => {
+    const x = extra[+b.dataset.dsave], row = b.closest('.eqrow');
+    const w = num(row.querySelector(`[data-dwork="${b.dataset.dsave}"]`).value);
+    const wt = num(row.querySelector(`[data-dwait="${b.dataset.dsave}"]`).value) || Math.round(w / 2);
+    if (!w) { toast('اكتب سعر ساعة العمل'); return; }
+    try { await api.eqSave({ contractor: name, name: x.name, type: x.type, code: x.code || '', work: w, wait: wt }); toast('اتسجلت المعدة بسعرها'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
+  });
   $$('[data-eqsave]').forEach(b => b.onclick = async () => {
     const row = b.closest('.eqrow'), cur = eqOf(b.dataset.eqsave); const g = (f) => row.querySelector(`[data-f=${f}]`).value.trim();
     try { await api.eqSave({ id: cur.id, contractor: cur.contractor, name: g('name'), type: g('type'), code: g('code'), work: num(g('work')), wait: num(g('wait')) }); toast('اتحفظت'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
@@ -2030,6 +2072,7 @@ function render() {
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
   else if (S.tab === 'vault') renderVault();
   else if (S.tab === 'admin') { if (adminSession()) renderAdminPanel(); else renderAdminLogin(); }
+  view.querySelectorAll('input:not([autocomplete])').forEach(i => { i.setAttribute('autocomplete', 'off'); i.setAttribute('autocorrect', 'off'); i.setAttribute('autocapitalize', 'off'); i.setAttribute('spellcheck', 'false'); });
 }
 
 $('#tabs').addEventListener('click', (e) => {
