@@ -381,29 +381,35 @@ function rateOfRow(r) {
   return { work: 0, wait: 0 };
 }
 const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
+const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+const normName = (s) => normDig(s).replace(/\s+/g, ' ').trim().toLowerCase();
+const nzCode = (c) => { const d = normDig(String(c ?? '').trim()); return d && d !== '0' ? d : ''; };
+const sameEquip = (a, b) => normName(a.name) === normName(b.name) || (!!nzCode(a.code) && !!nzCode(b.code) && nzCode(a.code) === nzCode(b.code));
 function reportDerived() {
   const m = new Map();
   for (const r of (S.reports || [])) {
     if (r.status === 'canceled') continue;
     for (const c of (r.contractors || [])) {
       const cn = (c.name || '').trim(); if (!cn) continue;
-      if (!m.has(cn)) m.set(cn, new Map());
-      const em = m.get(cn);
+      if (!m.has(cn)) m.set(cn, []);
+      const arr = m.get(cn);
       for (const x of (c.rows || [])) {
         const t = (x.type || '').trim(); if (!t) continue;
         const nm = eqName(x).trim() || t;
-        const key = (t + '|' + (x.model || '') + '|' + (x.code || '')).toLowerCase();
-        if (!em.has(key)) em.set(key, { name: nm, type: t, code: x.code || '' });
+        const cand = { name: nm, type: t, code: String(x.code || '').trim() };
+        const found = arr.find(e => sameEquip(e, cand));
+        if (!found) arr.push(cand);
+        else if (!nzCode(found.code) && nzCode(cand.code)) found.code = cand.code;
       }
     }
   }
   return m;
 }
 const derivedEquipFor = (name) => {
-  const d = reportDerived().get(name);
-  if (!d) return [];
+  const arr = reportDerived().get(name);
+  if (!arr) return [];
   const master = (S.equipment || []).filter(e => e.contractor === name);
-  return [...d.values()].filter(x => !master.some(e => (e.name || '').trim().toLowerCase() === x.name.trim().toLowerCase() || ((x.code || '') !== '' && (e.code || '') === x.code && (e.type || '') === x.type)));
+  return arr.filter(x => !master.some(e => sameEquip(e, x)));
 };
 const contractorsAll = () => Array.from(new Set([...(S.contractors || []), ...(S.equipment || []).map(e => e.contractor), ...reportDerived().keys()])).sort((x, y) => x.localeCompare(y, 'ar'));
 function parseTime(t) {
@@ -1026,6 +1032,7 @@ function openReport(id) {
   const actions = [];
   actions.push(`<button class="btn small gold" id="mPrint">طباعة</button>`);
   if ((S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small danger" id="mReject">رفض</button>`);
+  if ((S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'confirmed') actions.push(`<button class="btn small danger" id="mReroute">إعادة توجيه للموظف</button>`);
   if (S.role === 'employee' && r.status === 'draft') actions.push(`<button class="btn small gold" id="mEdit">تعديل</button>`);
   if (S.role === 'employee' && r.status === 'rejected') actions.push(`<button class="btn small gold" id="mEdit">تعديل وإعادة إرسال</button>`);
   if (S.role === 'admin' && adminSession()) {
@@ -1049,6 +1056,12 @@ function openReport(id) {
       <div class="field"><textarea id="rjWhy" rows="3" placeholder="اكتب السبب بعد «مرفوض بسبب»"></textarea></div>
       <div class="acts" style="margin-top:10px"><button class="btn small danger" id="rjGo">رفض وإرجاع</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
     $('#rjGo').onclick = async () => { if (!($('#rjWhy').value || '').trim()) { toast('لازم تكتب سبب الرفض'); return; } try { await api.updateReport(r.id, { status: 'rejected', rejectReason: ($('#rjWhy').value || '').trim() }); closeModal(); toast('اترفض التقرير ورجع للموظف'); } catch (e) { toast(e.message || 'مشكلة'); } };
+  };
+  if ($('#mReroute')) $('#mReroute').onclick = () => {
+    modal(`<h3>إعادة توجيه التقرير رقم ${fmtSeq(r.seq)}</h3><p class="hint">التقرير معتمد${r.dayClosed ? ' ومتقفل ورديته' : ''}. هيرجع للموظف في تاب «المرفوضة» بنفس رقمه، يعدّله ويعيد إرساله. اكتب سبب الإعادة (إجباري — الموظف هيشوفه).</p>
+      <div class="field"><textarea id="rjWhy" rows="3" placeholder="مثال: ساعات الانتظار ناقصة، صحّحها وابعت تاني"></textarea></div>
+      <div class="acts" style="margin-top:10px"><button class="btn small danger" id="rjGo">إعادة توجيه</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+    $('#rjGo').onclick = async () => { if (!($('#rjWhy').value || '').trim()) { toast('لازم تكتب سبب الإعادة'); return; } try { await api.updateReport(r.id, { status: 'rejected', rejectReason: ($('#rjWhy').value || '').trim() }); closeModal(); toast('التقرير رجع للموظف بنفس رقمه'); } catch (e) { toast(e.message || 'مشكلة'); } };
   };
   if ($('#mEdit')) $('#mEdit').onclick = () => {
     S.draft = {
@@ -1197,10 +1210,8 @@ function renderContractorEquip(name) {
         <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small gold" data-dsave="${xi}">حفظ السعر</button></div></div>`).join('') : ''}
       ${list.length ? list.map(e => `<div class="eq eqrow" data-eid="${esc(e.id)}" style="background:#fff">
         <div class="grid">
-          <div class="field"><label>اسم / موديل</label><input data-f="name" value="${esc(e.name)}"></div>
-          <div class="field"><label>النوع</label><input data-f="type" list="dlEqT" value="${esc(e.type || '')}"></div>
+          <div class="field"><label>المعدة</label><input data-f="name" list="dlEqT" value="${esc(e.name)}"></div>
           <div class="field"><label>الكود</label><input data-f="code" value="${esc(e.code || '')}"></div>
-          <div class="field"><label>&nbsp;</label><span></span></div>
           <div class="field"><label>سعر العمل / ساعة</label><input data-f="work" inputmode="decimal" value="${e.work ?? ''}"></div>
           <div class="field"><label>سعر الانتظار / ساعة</label><input data-f="wait" inputmode="decimal" value="${e.wait ?? ''}"></div>
           <div class="field"><label>سعر الانتظار بدون سائق</label><input data-f="waitND" inputmode="decimal" value="${e.wait_nd ?? ''}"></div>
@@ -1229,7 +1240,7 @@ function renderContractorEquip(name) {
   });
   $$('[data-eqsave]').forEach(b => b.onclick = async () => {
     const row = b.closest('.eqrow'), cur = eqOf(b.dataset.eqsave); const g = (f) => row.querySelector(`[data-f=${f}]`).value.trim();
-    try { await api.eqSave({ id: cur.id, contractor: cur.contractor, name: g('name'), type: g('type'), code: g('code'), work: num(g('work')), wait: num(g('wait')), waitND: num(g('waitND')) }); toast('اتحفظت'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
+    try { await api.eqSave({ id: cur.id, contractor: cur.contractor, name: g('name'), type: g('name'), code: g('code'), work: num(g('work')), wait: num(g('wait')), waitND: num(g('waitND')) }); toast('اتحفظت'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
   });
   $$('[data-eqdel]').forEach(b => b.onclick = async () => {
     if (!(await confirmBox('حذف المعدة دي؟ التقارير القديمة بتحتفظ بالسعر اللي اتسجل وقت التسليم.'))) return;
