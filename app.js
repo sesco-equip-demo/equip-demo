@@ -1040,7 +1040,7 @@ function sheetHTML(rep, copy) {
   let i = 0;
   const body = (rep.contractors || []).map((c) => `
     <div style="margin-top:6px;font-size:10pt;font-weight:700">المقاول: ${esc(c.name || '—')}</div>
-    <div class="tblwrap"><table>
+    <div class="tblwrap"><table class="${money ? 'acc' : ''}">
       <thead><tr>${cols.map(h => `<th>${h}</th>`).join('')}</tr></thead>
       <tbody>
       ${(c.rows || []).map(r => {
