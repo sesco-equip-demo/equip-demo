@@ -2111,14 +2111,26 @@ async function renderArchived() {
     ${names.length ? names.map(m => {
       const list = reps.filter(r => monthOf(r) === m);
       const inf = info(m);
+      const ctCnt = new Map();
+      list.forEach(r => (r.contractors || []).forEach(c => { const nm = (c.name || '').trim() || 'بدون اسم'; ctCnt.set(nm, (ctCnt.get(nm) || 0) + 1); }));
+      const cts = Array.from(ctCnt.keys()).sort((a, b) => a.localeCompare(b, 'ar'));
+      const sel = (S.archCt || {})[m] || '';
+      const shown = sel ? list.filter(r => (r.contractors || []).some(c => ((c.name || '').trim() || 'بدون اسم') === sel)) : list;
       return `<div class="card">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <div style="flex:1;min-width:140px"><b style="font-size:16px">${monthLabel(m)}</b>
             <div class="hint">${list.length} تقرير${inf.closed_at ? ' · اتقفل ' + fmtDate(String(inf.closed_at).slice(0, 10)) : ''}${inf.closed_by ? ' · بواسطة ' + esc(inf.closed_by) : ''}</div></div>
-          <button class="btn small" data-xls="${m}">إكسل المقاولين</button>
+          <button class="btn small" data-xls="${m}">إكسل كل المقاولين</button>
           <button class="btn small gold" data-rest="${m}">إرجاع الشهر للتقارير</button>
         </div>
-        ${list.length ? `<div style="margin-top:10px">${list.map(r => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status)}</div>`).join('')}</div>` : '<div class="hint" style="margin-top:8px">مفيش تقارير محفوظة للشهر ده (ممكن تكون اتحذفت بعد الأرشفة).</div>'}
+        ${cts.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">
+          <button class="btn small ${sel ? 'ghost' : 'gold'}" data-archct="${m}|">الكل (${list.length})</button>
+          ${cts.map(nm => `<button class="btn small ${sel === nm ? 'gold' : 'ghost'}" data-archct="${m}|${esc(nm)}">${esc(nm)} (${ctCnt.get(nm)})</button>`).join('')}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+          ${cts.map(nm => `<button class="btn small ghost" data-xlsct="${m}|${esc(nm)}">إكسل: ${esc(nm)}</button>`).join('')}
+        </div>` : ''}
+        ${shown.length ? `<div style="margin-top:10px">${shown.map(r => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status)}</div>`).join('')}</div>` : `<div class="hint" style="margin-top:8px">${sel ? 'مفيش تقارير للمقاول ده في الشهر ده.' : 'مفيش تقارير محفوظة للشهر ده (ممكن تكون اتحذفت بعد الأرشفة).'}</div>`}
       </div>`;
     }).join('') : '<div class="card"><div class="empty">مفيش شهور مؤرشفة لسه. لما تقفل شهر من «الإقفال الشهري» هيظهر هنا.</div></div>'}
   `;
@@ -2128,6 +2140,21 @@ async function renderArchived() {
     const list = reps.filter(r => monthOf(r) === m);
     exportContractorsXlsx(list, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`);
     toast('نزل ملف إكسل مقاولين ' + monthLabel(m));
+  });
+  $$('[data-archct]').forEach(n => n.onclick = () => {
+    const i = n.dataset.archct.indexOf('|');
+    const m = n.dataset.archct.slice(0, i), nm = n.dataset.archct.slice(i + 1);
+    S.archCt = S.archCt || {}; S.archCt[m] = nm || null;
+    render();
+  });
+  $$('[data-xlsct]').forEach(n => n.onclick = () => {
+    const i = n.dataset.xlsct.indexOf('|');
+    const m = n.dataset.xlsct.slice(0, i), nm = n.dataset.xlsct.slice(i + 1);
+    const list = reps.filter(r => monthOf(r) === m)
+      .map(r => ({ ...r, contractors: (r.contractors || []).filter(c => ((c.name || '').trim() || 'بدون اسم') === nm) }))
+      .filter(r => r.contractors.length);
+    exportContractorsXlsx(list, monthLabel(m), `contractor-${nm}-${m}.xlsx`);
+    toast('نزل ملف إكسل ' + nm + ' · ' + monthLabel(m));
   });
   $$('[data-rest]').forEach(n => n.onclick = () => {
     const m = n.dataset.rest;
