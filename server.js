@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY, role TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS closed_months(month TEXT PRIMARY KEY, closed_by TEXT, closed_at TEXT);
 CREATE TABLE IF NOT EXISTS closed_weeks(wk TEXT PRIMARY KEY, start TEXT, end TEXT, closed_by TEXT, closed_at TEXT);
+CREATE TABLE IF NOT EXISTS reopened_weeks(wk TEXT PRIMARY KEY, reopened_by TEXT, reopened_at TEXT);
 CREATE TABLE IF NOT EXISTS equipment(id TEXT PRIMARY KEY, contractor TEXT NOT NULL, name TEXT NOT NULL, type TEXT, code TEXT, work REAL DEFAULT 0, wait REAL DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS contractors(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
@@ -138,6 +139,24 @@ const pushEvent = (type) => { for (const c of clients) c.write(`data: ${type}\n\
 
 const closedSet = () => new Set(db.prepare('SELECT month FROM closed_months').all().map(x => x.month));
 const closedWeeksList = () => db.prepare('SELECT * FROM closed_weeks ORDER BY start DESC').all();
+const reopenedWeeksList = () => db.prepare('SELECT * FROM reopened_weeks').all();
+const CAIRO_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' });
+const todayCairo = () => CAIRO_FMT.format(new Date());
+/* الأسابيع بتتحسب جوه كل شهر: أول أسبوع يبدأ من يوم 1 مهما كان يومه ويقفل الجمعة، وبعدها سبت-جمعة، وآخر أسبوع يقفل مع نهاية الشهر */
+const weekOfCairo = (d) => {
+  const [y, m, dd] = String(d || '').split('-').map(Number);
+  if (!y || !m || !dd) return null;
+  const monthStart = new Date(Date.UTC(y, m - 1, 1));
+  const monthEnd = new Date(Date.UTC(y, m, 0));
+  const cur = new Date(Date.UTC(y, m - 1, dd));
+  const off = (cur.getUTCDay() + 1) % 7;
+  const start = new Date(cur); start.setUTCDate(start.getUTCDate() - off);
+  if (start < monthStart) start.setTime(monthStart.getTime());
+  const fri = new Date(start); fri.setUTCDate(fri.getUTCDate() + ((5 - start.getUTCDay() + 7) % 7));
+  const end = fri > monthEnd ? monthEnd : fri;
+  const iso = (x) => x.toISOString().slice(0, 10);
+  return { start: iso(start), end: iso(end) };
+};
 const monthOf = (d) => String(d || '').slice(0, 7);
 const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const normName = (s) => normDig(s).replace(/\s+/g, '').toLowerCase();
@@ -148,12 +167,17 @@ function snapRates(body) {
     if (x.eqId) { const e = db.prepare('SELECT work, wait, wait_nd FROM equipment WHERE id=?').get(String(x.eqId)); if (e) x.rate = { work: e.work, wait: e.wait, waitND: e.wait_nd }; }
   }
 }
-const reportOut = (row, role, closed, wks) => {
+const reportOut = (row, role, closed, wks, rws) => {
   const r = JSON.parse(row.body);
   r.id = row.id; r.seq = row.seq; r.status = row.status; r.createdAt = row.created_at;
   r.archived = (closed || closedSet()).has(monthOf(r.date));
-  const w = r.date && (wks || closedWeeksList()).find(x => r.date >= x.start && r.date <= x.end);
-  r.weekClosed = !!w;
+  const w = r.date ? weekOfCairo(r.date) : null;
+  let wc = w ? w.end < todayCairo() : false;
+  if (w) {
+    if ((wks || closedWeeksList()).find(x => x.wk === w.start)) wc = true;
+    if ((rws || reopenedWeeksList()).find(x => x.wk === w.start)) wc = false;
+  }
+  r.weekClosed = wc;
   return r;
 };
 
@@ -279,14 +303,14 @@ async function api(req, res, url) {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     const cs = closedSet();
     const months = db.prepare('SELECT * FROM closed_months ORDER BY month DESC').all();
-    const rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT 5000').all().map(x => reportOut(x, role, cs, closedWeeksList())).filter(x => x.archived);
+    const rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT 5000').all().map(x => reportOut(x, role, cs, closedWeeksList(), reopenedWeeksList())).filter(x => x.archived);
     return json(res, 200, { months, reports: rows });
   }
   if (p === '/api/reports' && m === 'GET') {
     const cs = closedSet();
     const ws = closedWeeksList();
     const wantAll = new URL(req.url, 'http://x').searchParams.get('all') === '1' && canSeeMoney(role);
-    let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs, ws));
+    let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs, ws, reopenedWeeksList()));
     if (!wantAll && role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived && (canSeeMoney(role) || !x.weekClosed));
     rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
     if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && !x.archived && !x.opsMonthClosed && !x.weekClosed);
@@ -411,7 +435,7 @@ async function api(req, res, url) {
   }
   if (p === '/api/weekly' && m === 'GET') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
-    return json(res, 200, { weeks: closedWeeksList() });
+    return json(res, 200, { today: todayCairo(), closed: closedWeeksList(), reopened: reopenedWeeksList() });
   }
   if (p === '/api/close-week' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
@@ -419,15 +443,18 @@ async function api(req, res, url) {
     const st = String(b.start || ''), en = String(b.end || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(st) || !/^\d{4}-\d{2}-\d{2}$/.test(en) || st > en) return json(res, 400, { error: 'فترة غلط' });
     if ((Date.parse(en) - Date.parse(st)) / 864e5 > 6) return json(res, 400, { error: 'الأسبوع ٧ أيام بحد أقصى' });
-    if (closedWeeksList().find(w => st <= w.end && en >= w.start)) return json(res, 409, { error: 'الأسبوع ده (أو جزء منه) اتقفل قبل كده' });
-    db.prepare('INSERT INTO closed_weeks VALUES(?,?,?,?,?)').run(en, st, en, ses.username, new Date().toISOString());
+    db.prepare('DELETE FROM reopened_weeks WHERE wk=?').run(st);
+    db.prepare('INSERT OR REPLACE INTO closed_weeks VALUES(?,?,?,?,?)').run(st, st, en, ses.username, new Date().toISOString());
     audit(ses.username, 'week.close', st + '..' + en); pushEvent('reports'); return json(res, 200, { ok: true });
   }
   if (p === '/api/reopen-week' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
-    db.prepare('DELETE FROM closed_weeks WHERE wk=?').run(String(b.wk));
-    audit(ses.username, 'week.reopen', String(b.wk)); pushEvent('reports'); return json(res, 200, { ok: true });
+    const wk = String(b.wk || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(wk)) return json(res, 400, { error: 'أسبوع غلط' });
+    db.prepare('DELETE FROM closed_weeks WHERE wk=?').run(wk);
+    db.prepare('INSERT OR REPLACE INTO reopened_weeks VALUES(?,?,?)').run(wk, ses.username, new Date().toISOString());
+    audit(ses.username, 'week.reopen', wk); pushEvent('reports'); return json(res, 200, { ok: true });
   }
   if (p === '/api/close-month' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
@@ -437,7 +464,7 @@ async function api(req, res, url) {
     const keyFile = path.join(DATA_DIR, 'archive.key');
     if (!fs.existsSync(keyFile)) fs.writeFileSync(keyFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
     const key = Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
-    const rows0 = db.prepare('SELECT * FROM reports').all().filter(x => monthOf(JSON.parse(x.body).date) === b.month).map(x => reportOut(x, 'admin', new Set(), closedWeeksList()));
+    const rows0 = db.prepare('SELECT * FROM reports').all().filter(x => monthOf(JSON.parse(x.body).date) === b.month).map(x => reportOut(x, 'admin', new Set(), closedWeeksList(), reopenedWeeksList()));
     const iv = crypto.randomBytes(12), ci = crypto.createCipheriv('aes-256-gcm', key, iv);
     const enc = Buffer.concat([ci.update(JSON.stringify({ month: b.month, reports: rows0 }), 'utf8'), ci.final()]);
     fs.mkdirSync(path.join(DATA_DIR, 'archive'), { recursive: true });
@@ -555,7 +582,7 @@ async function api(req, res, url) {
       const b = await readBody(req);
       if (b.confirm !== 'مسح') return json(res, 400, { error: 'اكتب كلمة التأكيد' });
       const n = db.prepare('SELECT COUNT(*) c FROM reports').get().c;
-      db.exec("DELETE FROM reports; DELETE FROM closed_months; DELETE FROM closed_weeks; DELETE FROM meta WHERE k='counter';");
+      db.exec("DELETE FROM reports; DELETE FROM closed_months; DELETE FROM closed_weeks; DELETE FROM reopened_weeks; DELETE FROM meta WHERE k='counter';");
       db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('seeded','1')").run();
       audit(ses.username, 'reports.clear', String(n)); pushEvent('reports'); return json(res, 200, { deleted: n });
     }
