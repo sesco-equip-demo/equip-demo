@@ -710,13 +710,21 @@ function detectShift(contractors, fallback) {
   if (pm && h < 12) h += 12; else if (am && h === 12) h = 0;
   return (h >= 8 && h < 20) ? 'day' : 'night';
 }
+function validateDraft(d) {
+  if (!d.contractors.some(c => c.name.trim())) return 'اكتب اسم المقاول';
+  const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
+  const filled = r => [r.type, r.code, r.start, r.end, r.stop, r.wait, r.discH, r.discCash, r.note].some(v => String(v ?? '').trim() !== '');
+  const allRows = d.contractors.flatMap(c => c.rows);
+  if (allRows.some(r => filled(r) && !String(r.type ?? '').trim())) return 'في معدة من غير نوع. اكتب نوع كل معدة';
+  if (allRows.some(r => filled(r) && !String(r.code ?? '').trim())) return 'كود المعدة ناقص. لو المعدة مالهاش كود اكتب 0';
+  if (!rows.some(r => r.type && rowCalc(r).work > 0)) return 'ضيف معدة واحدة على الأقل بساعات عمل';
+  if (!d.employeeName.trim()) return 'اكتب اسم الموظف';
+  if (!d.signature) return 'التوقيع مطلوب';
+  return null;
+}
 function reviewReport() {
   const d = S.draft;
-  const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
-  if (!d.contractors.some(c => c.name.trim())) { toast('اكتب اسم المقاول'); return; }
-  if (!rows.some(r => r.type && rowCalc(r).work > 0)) { toast('ضيف معدة واحدة على الأقل بساعات عمل'); return; }
-  if (!d.employeeName.trim()) { toast('اكتب اسم الموظف'); return; }
-  if (!d.signature) { toast('التوقيع مطلوب'); return; }
+  const err = validateDraft(d); if (err) { toast(err); return; }
   const rep = {
     seq: d.editingSeq || '—', date: d.date, shift: d.shift, shiftStart: '', shiftEnd: '', place: d.place, client: d.client, cargo: d.cargo, equipCount: (d.equipCount || '').trim(),
     supervisor: d.supervisor, notes: d.notes,
@@ -744,10 +752,7 @@ function reviewReport() {
 async function submitReport(andNext) {
   const d = S.draft;
   const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
-  if (!d.contractors.some(c => c.name.trim())) { toast('اكتب اسم المقاول'); return; }
-  if (!rows.some(r => r.type && rowCalc(r).work > 0)) { toast('ضيف معدة واحدة على الأقل بساعات عمل'); return; }
-  if (!d.employeeName.trim()) { toast('اكتب اسم الموظف'); return; }
-  if (!d.signature) { toast('التوقيع مطلوب'); return; }
+  const err = validateDraft(d); if (err) { toast(err); return; }
 
   const dup = d.editingId ? null : S.reports.find(r => r.status !== 'canceled' && r.date === d.date && r.shift === d.shift
     && (r.contractors || []).some(c => c.name === d.contractors[0].name)
