@@ -387,6 +387,11 @@ function rateOfRow(r, cname) {
   return { work: 0, wait: 0 };
 }
 const noDrvOf = (r) => !!r.noDriver || /بدون\s*سائق/.test(String(r.note || ''));
+const shiftLenOf = (rep) => {
+  const t0 = parseTime(rep && rep.shiftStart), t1 = parseTime(rep && rep.shiftEnd);
+  if (t0 != null && t1 != null) { let m = t1 - t0; if (m <= 0) m += 24 * 60; return Math.round(m / 6) / 10; }
+  return 12;
+};
 const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
 const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const normName = (s) => normDig(s).replace(/\s+/g, ' ').trim().toLowerCase();
@@ -440,10 +445,11 @@ function rowHours(r) {
   const h = mins / 60 - num(r.stop) - num(r.wait) - num(r.discH);
   return Math.max(0, Math.round(h * 100) / 100);
 }
-function rowCalc(r, cname) {
+function rowCalc(r, cname, shiftLen) {
   const timed = parseTime(r.start) != null && parseTime(r.end) != null;
-  const work = timed ? rowHours(r) : (r.work !== '' && r.work != null ? num(r.work) : 0);
-  const wait = num(r.wait);
+  let work = timed ? rowHours(r) : (r.work !== '' && r.work != null ? num(r.work) : 0);
+  let wait = num(r.wait);
+  if (noDrvOf(r)) { if (wait <= 0 && shiftLen) wait = shiftLen; work = 0; }
   const rate = rateOfRow(r, cname);
   const waitRate = noDrvOf(r) ? (num(rate.waitND) || num(rate.wait) || num(rate.work) / 2) : (num(rate.wait) || num(rate.work) / 2);
   const money = work * num(rate.work) + wait * waitRate - num(r.discCash);
@@ -451,9 +457,10 @@ function rowCalc(r, cname) {
   return { work, wait, discH: num(r.discH), discCash: num(r.discCash), rate, waitRate, dispRate, money };
 }
 function totalsOf(rep) {
+  const sl = shiftLenOf(rep);
   const rows = (rep.contractors || []).flatMap(cc => (cc.rows || []).map(r => [cc.name, r]));
   return rows.reduce((a, [cn, r]) => {
-    const c = rowCalc(r, cn);
+    const c = rowCalc(r, cn, sl);
     a.work += c.work; a.wait += c.wait; a.discH += c.discH; a.discCash += c.discCash; a.money += c.money;
     return a;
   }, { work: 0, wait: 0, discH: 0, discCash: 0, money: 0 });
@@ -659,7 +666,7 @@ function contractorCard(c, ci) {
 
 function equipmentCard(r, ci, ri) {
   const regs = (S.equipment || []).filter(e => e.contractor === (S.draft.contractors[ci].name || '').trim());
-  const h = rowCalc(r);
+  const h = rowCalc(r, undefined, shiftLenOf(S.draft));
   return `
     <div class="eq" style="background:#fff">
       <div class="head"><span class="idx">معدة ${ri + 1}</span><button class="del" data-delrow="${ci}:${ri}">حذف</button></div>
@@ -669,16 +676,17 @@ function equipmentCard(r, ci, ri) {
         ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">المعدة: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>المعدة</label><input data-k="c.${ci}.r.${ri}.type" value="${esc(r.type)}" placeholder="مثال: حفار كوماتسو 200"></div>
       `}
         <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" value="${esc(r.code)}" placeholder="مثال: 10"></div>
+        <div class="field" style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;background:#fff8e6;border:1px solid #f0c36d;border-radius:12px;padding:10px"><input type="checkbox" data-k="c.${ci}.r.${ri}.noDriver" ${r.noDriver ? 'checked' : ''} style="width:20px;height:20px"> انتظار بدون سائق — علّمها والمعدة بتتحسب بطول الوردية بسعر «بدون سائق» من غير أي ساعات</label></div>
+        ${r.noDriver ? '' : `
         <div class="field"><label>بداية التشغيل</label><input data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}" placeholder="مثال: ٨ ص"></div>
         <div class="field"><label>نهاية التشغيل</label><input data-k="c.${ci}.r.${ri}.end" value="${esc(r.end)}" placeholder="مثال: ٧ م"></div>
         <div class="field"><label>ساعات الانتظار</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.wait" value="${esc(r.wait)}" placeholder="0"></div>
         <div class="field"><label>خصم ساعات</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discH" value="${esc(r.discH)}" placeholder="0"></div>
         <div class="field"><label>خصم نقدي (جنيه)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discCash" value="${esc(r.discCash)}" placeholder="0"></div>
         <div class="field"><label>التوقف (ساعة)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.stop" value="${esc(r.stop)}" placeholder="0"></div>
-        <div class="field"><label>ملاحظة المعدة</label><input data-k="c.${ci}.r.${ri}.note" value="${esc(r.note)}" placeholder="اختياري"></div>
-        <div class="field" style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer"><input type="checkbox" data-k="c.${ci}.r.${ri}.noDriver" ${r.noDriver ? 'checked' : ''} style="width:18px;height:18px"> انتظار بدون سائق (ساعات الانتظار بسعر «بدون سائق»)</label></div>
+        <div class="field"><label>ملاحظة المعدة</label><input data-k="c.${ci}.r.${ri}.note" value="${esc(r.note)}" placeholder="اختياري"></div>`}
       </div>
-      <div class="tot"><span class="pill">صافي ساعات العمل: <b>${fmt(h.work)}</b></span>${(r.start||r.end)&&(parseTime(r.start)==null||parseTime(r.end)==null)?'<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>':''}<span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
+      <div class="tot">${r.noDriver ? `<span class="pill">انتظار بدون سائق: <b>${fmt(h.wait)} ساعة</b> بطول الوردية</span>` : `<span class="pill">صافي ساعات العمل: <b>${fmt(h.work)}</b></span>${(r.start||r.end)&&(parseTime(r.start)==null||parseTime(r.end)==null)?'<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>':''}<span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span>`}</div>
     </div>`;
 }
 
@@ -694,6 +702,11 @@ function onFormInput(e) {
     const bad = (r.start || r.end) && (parseTime(r.start) == null || parseTime(r.end) == null);
     const tot = box.querySelector('.tot');
     if (tot) tot.innerHTML = `<span class="pill">صافي ساعات العمل: <b>${fmt(c.work)}</b></span><span class="pill">الانتظار: <b>${fmt(c.wait)}</b></span>` + (bad ? '<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>' : '');
+  }
+  if (/\.noDriver$/.test(k)) {
+    const mm2 = k.match(/^c\.(\d+)\.r\.(\d+)\./);
+    if (mm2 && t.checked) { const rr = S.draft.contractors[+mm2[1]].rows[+mm2[2]]; if (!(rr.note || '').trim()) rr.note = 'انتظار بدون سائق'; }
+    const y = window.scrollY; render(); window.scrollTo(0, y);
   }
   if (/\.eqId$/.test(k)) {
     const e = eqOf(t.value), base = path.replace(/eqId$/, '');
@@ -1001,7 +1014,7 @@ function toCSV(list) {
   head.push('ملاحظة المعدة', 'ملاحظات عامة', 'الموظف', 'التليفون', 'الحالة');
   const rows = [head];
   list.forEach(r => (r.contractors || []).forEach(c => (c.rows || []).forEach(x => {
-    const cc = rowCalc(x, c.name);
+    const cc = rowCalc(x, c.name, shiftLenOf(r));
     const line = [r.seq, r.date, shiftLabel(r), r.place || '', r.client || '', r.cargo || '', c.name || '', eqName(x), x.code || '', x.start || '', x.end || '', num(x.stop), cc.work, cc.wait, num(x.discH), num(x.discCash)];
     if (money) line.push(cc.dispRate, Math.round(cc.money));
     line.push(x.note || '', (r.notes || '').replace(/\n/g, ' '), r.employee?.name || '', r.employee?.phone || '', r.status === 'confirmed' ? 'معتمد' : r.status === 'canceled' ? 'ملغي' : r.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد');
@@ -1035,7 +1048,7 @@ function openReport(id) {
     <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
       <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px">
         <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">الكود</th><th style="${tdS}">عمل</th><th style="${tdS}">انتظار</th><th style="${tdS}">خصم</th><th style="${tdS}">توقف</th>${moneyCols ? `<th style="${tdS}">سعر الساعة</th><th style="${tdS}">المستحق</th>` : ''}<th style="${tdS}">ملاحظات</th></tr>
-        ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
+        ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name, shiftLenOf(r)); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
       </table>
     </div>`).join('');
   const money = seesMoney() ? `<p><b>المستحق: ${fmt(t.money)} جنيه</b></p>` : '';
@@ -1101,7 +1114,7 @@ function sheetHTML(rep, copy) {
       <tbody>
       ${(c.rows || []).map(r => {
         i++;
-        const cc = rowCalc(r, c.name);
+        const cc = rowCalc(r, c.name, shiftLenOf(rep));
         const cells = [`${i}`, esc(eqName(r)), esc(r.code), esc(r.start || '—'), esc(r.end || '—'),
           fmt(cc.wait), fmt(cc.work), fmt(cc.discH)];
         if (money) cells.push(fmt(num(r.discCash)), fmt(num(r.stop)), fmt(cc.dispRate), fmt(Math.round(cc.money)));
@@ -1536,7 +1549,7 @@ function statementsFor(month) {
     const st = by.get(name);
     if (r.status !== 'confirmed') st.unconfirmed++;
     for (const x of (c.rows || [])) {
-      const cc = rowCalc(x, c.name);
+      const cc = rowCalc(x, c.name, shiftLenOf(r));
       if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
       const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
       st.rows.push(row); st.work += row.work; st.wait += row.wait; st.discH += row.discH; st.gross += row.gross; st.discCash += row.discCash; st.net += row.net;
