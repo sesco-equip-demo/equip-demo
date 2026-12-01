@@ -1038,10 +1038,11 @@ function sheetHTML(rep, copy) {
     ? ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'سعر الساعة', 'المستحق', 'ملاحظات']
     : ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'ملاحظات'];
   let i = 0;
+  const maySpill = equipCount > 12;
   const body = (rep.contractors || []).map((c) => `
-    <div style="margin-top:6px;font-size:10pt;font-weight:700">المقاول: ${esc(c.name || '—')}</div>
+    <div class="cname" style="margin-top:6px;font-size:10pt;font-weight:700">المقاول: ${esc(c.name || '—')}</div>
     <div class="tblwrap"><table class="${money ? 'acc' : ''}">
-      <thead><tr>${cols.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <thead>${maySpill ? `<tr class="pgtag"><th colspan="${cols.length}">تقرير رقم ${fmtSeq(rep.seq)} · المقاول: ${esc(c.name || '—')} · ${money ? 'نسخة الحسابات' : 'نسخة إدارة التشغيل'}</th></tr>` : ''}<tr>${cols.map(h => `<th>${h}</th>`).join('')}</tr></thead>
       <tbody>
       ${(c.rows || []).map(r => {
         i++;
