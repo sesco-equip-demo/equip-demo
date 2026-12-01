@@ -137,6 +137,9 @@ const pushEvent = (type) => { for (const c of clients) c.write(`data: ${type}\n\
 
 const closedSet = () => new Set(db.prepare('SELECT month FROM closed_months').all().map(x => x.month));
 const monthOf = (d) => String(d || '').slice(0, 7);
+const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+const normName = (s) => normDig(s).replace(/\s+/g, '').toLowerCase();
+const nzCode = (c) => { const d = normDig(String(c ?? '').trim()); return d && d !== '0' ? d : ''; };
 function snapRates(body) {
   for (const c of (body.contractors || [])) for (const x of (c.rows || [])) {
     delete x.rate;
@@ -234,7 +237,11 @@ async function api(req, res, url) {
     const b = await readBody(req);
     const f = { contractor: String(b.contractor || '').trim().slice(0, 80), name: String(b.name || '').trim().slice(0, 80), type: String(b.type || '').trim().slice(0, 80), code: String(b.code || '').trim().slice(0, 20), work: Math.max(0, Number(b.work) || 0), wait: Math.max(0, Number(b.wait) || 0), waitND: Math.max(0, Number(b.waitND) || 0) };
     if (!f.contractor || !f.name) return json(res, 400, { error: 'اكتب اسم المقاول واسم المعدة' });
-    const dup = db.prepare('SELECT id FROM equipment WHERE contractor=? AND name=?').get(f.contractor, f.name);
+    const dup = db.prepare('SELECT id, name, code FROM equipment WHERE contractor=?').all(f.contractor).find(x => {
+      const xc = nzCode(x.code), fc = nzCode(f.code);
+      if (xc && fc) return xc === fc;
+      return normName(x.name) === normName(f.name);
+    });
     if (m === 'POST') {
       if (dup) return json(res, 409, { error: 'المعدة دي موجودة عند نفس المقاول' });
       db.prepare('INSERT OR IGNORE INTO contractors VALUES(?)').run(f.contractor);
