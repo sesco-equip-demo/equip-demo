@@ -593,23 +593,36 @@ function renderChrome() {
 
 /* ================= تقارير مكررة: كشف المجموعات ================= */
 function findDupGroups(reps) {
-  const dup = new Map();
+  const buckets = new Map();
   for (const r of reps) {
     if (r.status === 'rejected') continue;
     for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
-      const k = [r.date, r.shift, normName(r.place || ''), normName(c.name || ''), normName(eqName(x))].join('|');
-      if (!dup.has(k)) dup.set(k, new Map());
-      const m = dup.get(k);
-      if (!m.has(r.id)) m.set(r.id, { r, cname: c.name, eq: eqName(x).trim(), works: [] });
-      m.get(r.id).works.push(+rowCalc(x, c.name).work || 0);
+      const bk = [r.date, r.shift, normName(c.name || '')].join('|');
+      if (!buckets.has(bk)) buckets.set(bk, []);
+      buckets.get(bk).push({ r, cname: c.name, eq: eqName(x).trim(), codeKey: nzCode(x.code).toLowerCase(), nameKey: normName(eqName(x)), work: +rowCalc(x, c.name).work || 0 });
     }
   }
   const out = [];
-  for (const [, m] of dup) {
-    if (m.size < 2) continue;
-    const ws = [...m.values()].flatMap(z => z.works);
-    if (ws.length > 1 && Math.max(...ws) - Math.min(...ws) > 1) continue;
-    out.push([...m.values()].sort((a, b) => a.r.seq - b.r.seq));
+  for (const [, items] of buckets) {
+    const parent = items.map((_, i) => i);
+    const find = (i) => parent[i] === i ? i : (parent[i] = find(parent[i]));
+    for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+      const a = items[i], b = items[j];
+      if (a.r.id === b.r.id) continue;
+      const codeMatch = a.codeKey && b.codeKey && a.codeKey === b.codeKey;
+      const nameMatch = a.nameKey && a.nameKey === b.nameKey;
+      if (codeMatch || nameMatch) parent[find(i)] = find(j);
+    }
+    const cl = new Map();
+    items.forEach((it, i) => { const p = find(i); if (!cl.has(p)) cl.set(p, []); cl.get(p).push(it); });
+    for (const [, members] of cl) {
+      const byRep = new Map();
+      for (const m of members) {
+        if (!byRep.has(m.r.id)) byRep.set(m.r.id, { r: m.r, cname: m.cname, eq: m.eq, works: [] });
+        byRep.get(m.r.id).works.push(m.work);
+      }
+      if (byRep.size >= 2) out.push([...byRep.values()].sort((a, b) => a.r.seq - b.r.seq));
+    }
   }
   return out;
 }
@@ -694,7 +707,7 @@ function renderDupInList() {
       <button class="btn small ghost" id="ltRep" style="flex:1">التقارير</button>
       <button class="btn small gold" style="flex:1">التقارير المكررة ${allGroups.length ? `<span class="pill">${allGroups.length}</span>` : ''}</button></div>
     ${ct ? `<div class="card" style="padding:10px;display:flex;align-items:center;justify-content:space-between;gap:8px"><b>المقاول: «${esc(ct)}»</b><button class="btn small ghost" id="dupAll">كل المقاولين</button></div>` : ''}
-    <div class="card" style="padding:10px"><p class="hint" style="margin:0">المجموعة = نفس المقاول + المعدة + التاريخ + الوردية + المكان + ساعات متقاربة. اعتمد التقرير الصحيح والباقي هيتحذف، أو احذف تقرير بعينه، أو رجّع المجموعة للموظف يختار. كل حركة بتتسجل في سجل الحركات.</p></div>
+    <div class="card" style="padding:10px"><p class="hint" style="margin:0">المجموعة = نفس المقاول + نفس المعدة (بالكود أو بالاسم) + نفس التاريخ + نفس الوردية. نفس المعدة في وردية تانية في نفس اليوم مش تكرار. اعتمد التقرير الصحيح والباقي هيتحذف، أو احذف تقرير بعينه، أو رجّع المجموعة للموظف يختار. كل حركة بتتسجل في سجل الحركات.</p></div>
     ${groups.length ? groups.map(g => {
       const returned = g.some(z => z.r.status === 'dup_returned');
       const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
@@ -746,8 +759,9 @@ function renderDupInList() {
 function renderDupResolve(rid) {
   const r0 = S.reports.find(r => r.id === rid);
   if (!r0) { S.dupRes = ''; S.dupKeep = ''; render(); return; }
-  const keyOf = (r) => { const c = (r.contractors || [])[0] || {}; const x = (c.rows || [])[0] || {}; return [r.date, r.shift, normName(r.place || ''), normName(c.name || ''), normName(eqName(x))].join('|'); };
-  const group = S.reports.filter(r => r.status === 'dup_returned' && keyOf(r) === keyOf(r0)).sort((a, b) => a.seq - b.seq);
+  const keyOf = (r) => { const c = (r.contractors || [])[0] || {}; const x = (c.rows || [])[0] || {}; return [r.date, r.shift, normName(c.name || ''), nzCode(x.code).toLowerCase() || normName(eqName(x))].join('|'); };
+  const g0 = r0.dupRet && r0.dupRet.g;
+  const group = S.reports.filter(r => r.status === 'dup_returned' && (g0 ? (r.dupRet && r.dupRet.g === g0) : keyOf(r) === keyOf(r0))).sort((a, b) => a.seq - b.seq);
   if (!group.length) { S.dupRes = ''; S.dupKeep = ''; toast('المجموعة اتحلّت'); render(); return; }
   if (!S.dupKeep || !group.some(r => r.id === S.dupKeep)) S.dupKeep = '';
   view.innerHTML = `
