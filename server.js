@@ -271,10 +271,18 @@ async function api(req, res, url) {
     res.write('retry: 3000\n\n'); clients.add(res); req.on('close', () => clients.delete(res)); return;
   }
 
+  if (p === '/api/archived' && m === 'GET') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    const cs = closedSet();
+    const months = db.prepare('SELECT * FROM closed_months ORDER BY month DESC').all();
+    const rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT 5000').all().map(x => reportOut(x, role, cs)).filter(x => x.archived);
+    return json(res, 200, { months, reports: rows });
+  }
   if (p === '/api/reports' && m === 'GET') {
     const cs = closedSet();
+    const wantAll = new URL(req.url, 'http://x').searchParams.get('all') === '1' && canSeeMoney(role);
     let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs));
-    if (role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived);
+    if (!wantAll && role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived);
     rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
     if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && !x.archived && !x.opsMonthClosed);
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
@@ -413,7 +421,7 @@ async function api(req, res, url) {
     audit(ses.username, 'month.close', b.month); pushEvent('reports'); return json(res, 200, { ok: true });
   }
   if (p === '/api/reopen-month' && m === 'POST') {
-    if (role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
     db.prepare('DELETE FROM closed_months WHERE month=?').run(String(b.month));
     audit(ses.username, 'month.reopen', b.month); pushEvent('reports'); return json(res, 200, { ok: true });
