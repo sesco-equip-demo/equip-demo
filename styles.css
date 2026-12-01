@@ -41,7 +41,7 @@ button{font-family:inherit}
 .tabs{
   position:sticky; top:64px; z-index:19; display:flex; gap:6px;
   padding:10px 14px; background:rgba(238,242,247,.94); backdrop-filter:blur(8px);
-  border-bottom:1px solid var(--line); overflow-x:auto;
+  border-bottom:1px solid var(--line); flex-wrap:wrap;
 }
 .tab{
   flex:none; border:1px solid transparent; background:#fff; color:var(--muted);
