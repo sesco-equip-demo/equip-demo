@@ -12,6 +12,9 @@ const fmt = (n) => (Math.round(n * 10) / 10).toLocaleString('en-US');
 const todayISO = () => { const d = new Date(); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
 /* تاريخ التقرير = تاريخ بداية الوردية: قبل ٧ الصبح لسه في وردية الليل اللي بدأت امبارح */
 const shiftDayISO = () => { const d = new Date(); if (d.getHours() < 8) d.setDate(d.getDate() - 1); const p = (x) => String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
+const SEQ_BLOCK = 99999999;
+const seqPrefix = (k) => { let s = ''; while (k > 0) { k--; s = String.fromCharCode(65 + (k % 26)) + s; k = Math.floor(k / 26); } return s; };
+const fmtSeq = (n) => { const v = Number(n); if (!Number.isInteger(v) || v < 1) return String(n); return seqPrefix(Math.floor((v - 1) / SEQ_BLOCK)) + String((v - 1) % SEQ_BLOCK + 1).padStart(8, '0'); };
 const fmtDate = (iso) => { if (!iso) return ''; const [y,m,d] = iso.split('-'); return `${d}/${m}/${y}`; };
 
 function toast(msg, ms = 3200) {
@@ -107,7 +110,7 @@ const api = {
           api.online = true; paintConn();
           if (prev && S.reports.length > prev) {
             const newest = S.reports.find(r => !S._seen?.has(r.id));
-            if (newest && S._seen?.size) toast(`تقرير جديد وصل: #${newest.seq} · ${newest.contractor || ''}`);
+            if (newest && S._seen?.size) toast(`تقرير جديد وصل: #${fmtSeq(newest.seq)} · ${newest.contractor || ''}`);
           }
           S._seen = new Set(S.reports.map(r => r.id));
           renderIfList();
@@ -174,7 +177,7 @@ const api = {
         try { S.equipment = await call('GET', '/api/equipment'); S.contractors = await call('GET', '/api/contractors'); } catch (e) { /* ignore */ }
         api.online = true; paintConn();
         if (prev && list.length > prev && S._seen?.size) {
-          const n = list.find(r => !S._seen.has(r.id)); if (n) toast(`تقرير جديد وصل: #${n.seq}`);
+          const n = list.find(r => !S._seen.has(r.id)); if (n) toast(`تقرير جديد وصل: #${fmtSeq(n.seq)}`);
         }
         S._seen = new Set(list.map(r => r.id));
         renderIfList(); renderIfPrices();
@@ -519,7 +522,7 @@ function renderForm() {
   if (!S.draft) S.draft = newDraft();
   const d = S.draft;
   view.innerHTML = `
-    ${d.editingId ? `<div class="card" style="border-inline-start:5px solid #d92d20"><b>${d.editingStatus === 'draft' ? 'تعديل التقرير رقم ' : 'تعديل التقرير المرفوض رقم '}${d.editingSeq}</b>${d.editingStatus === 'draft' ? '' : `<div class="hint" style="margin-top:4px;color:#b42318">مرفوض بسبب: ${esc(d.rejectReason || '—')}</div>`}
+    ${d.editingId ? `<div class="card" style="border-inline-start:5px solid #d92d20"><b>${d.editingStatus === 'draft' ? 'تعديل التقرير رقم ' : 'تعديل التقرير المرفوض رقم '}${fmtSeq(d.editingSeq)}</b>${d.editingStatus === 'draft' ? '' : `<div class="hint" style="margin-top:4px;color:#b42318">مرفوض بسبب: ${esc(d.rejectReason || '—')}</div>`}
       <button class="btn ghost small" id="cancelEdit" style="margin-top:8px">إلغاء التعديل</button></div>` : ''}
     <div class="card">
       <h2><span class="n">١</span> بيانات التقرير</h2>
@@ -750,7 +753,7 @@ async function submitReport(andNext) {
     && (r.contractors || []).some(c => c.name === d.contractors[0].name)
     && (r.employee?.name === d.employeeName));
   if (dup) {
-    const ok = await confirmBox(`في تقرير تاني بنفس اليوم والوردية والمقاول (رقم ${dup.seq}). تحب تكمل؟`);
+    const ok = await confirmBox(`في تقرير تاني بنفس اليوم والوردية والمقاول (رقم ${fmtSeq(dup.seq)}). تحب تكمل؟`);
     if (!ok) return;
   }
 
@@ -774,14 +777,14 @@ async function submitReport(andNext) {
       const nd = newDraft();
       Object.assign(nd, { date: d.date, shift: d.shift, shiftStart: d.shiftStart || '', shiftEnd: d.shiftEnd || '', place: d.place, client: d.client, cargo: d.cargo, supervisor: d.supervisor, employeeName: d.employeeName, employeePhone: d.employeePhone, signature: d.signature });
       S.draft = nd;
-      toast(`اتحفظ التقرير رقم ${seq}. كمّل بالمقاول التاني`);
+      toast(`اتحفظ التقرير رقم ${fmtSeq(seq)}. كمّل بالمقاول التاني`);
       if (asDraft) renderChrome();
       renderForm(); window.scrollTo(0, 0);
       return;
     }
     S.draft = newDraft();
     if (asDraft) S.tab = 'mine';
-    modal(`<h3>${asDraft ? `اتحفظ التقرير رقم ${seq} ✅` : (wasEdit ? `اتبعت التقرير رقم ${seq} تاني للتشغيل ✅` : `اتسلم التقرير رقم ${seq} ✅`)}</h3>
+    modal(`<h3>${asDraft ? `اتحفظ التقرير رقم ${fmtSeq(seq)} ✅` : (wasEdit ? `اتبعت التقرير رقم ${fmtSeq(seq)} تاني للتشغيل ✅` : `اتسلم التقرير رقم ${fmtSeq(seq)} ✅`)}</h3>
       <p>${asDraft ? 'التقرير في «تقاريري» ولسه ما وصلش للتشغيل. تقدر تفتحه وتعدّل فيه، وهيتبعت لما تضغط «تقفيل الوردية».' : 'التقرير بقى في قاعدة البيانات المشتركة، وأي جهاز تاني بيفتح السيستم هيشوفه على طول.'}</p>
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">تم</button>
       <button class="btn small gold" id="printNow">طباعة التقرير</button></div>`);
@@ -833,7 +836,7 @@ function renderRejected() {
     <div class="card"><h2>التقارير المرفوضة <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
       <p class="hint" style="margin:2px 0 0">دي التقارير اللي التشغيل رجّعها. دي الحالة الوحيدة اللي تقدر تعدّل فيها. عدّل وابعتها تاني وهترجع للتشغيل بانتظار الاعتماد.</p></div>
     ${list.length ? list.map(r => `<div class="rep" data-rep="${r.id}" style="border-inline-start:5px solid #d92d20">
-      <div class="seq">#${r.seq}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div>
+      <div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div>
       <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div>
       <div class="m" style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</div></div>${statusBadge('rejected')}</div>${editBtn(r)}`).join('') : '<div class="card"><div class="empty">مفيش تقارير مرفوضة. 👌</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
@@ -854,7 +857,7 @@ function renderList() {
   const everySeq = new Set((S.reports || []).map(r => r.seq));
   const maxSeq = (S.reports || []).reduce((m, r) => Math.max(m, r.seq || 0), 0);
   const gaps = []; for (let i = 1; i < maxSeq; i++) if (!everySeq.has(i)) gaps.push(i);
-  const seqQ = String(S.seqQ || '').replace(/[٠-٩]/g, ch => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch))).replace(/\D/g, '');
+  const seqQ = String(S.seqQ || '').replace(/[٠-٩]/g, ch => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch))).replace(/\s/g, '').toUpperCase();
   if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
   if (S.role === 'ops') list = list.filter(r => !r.dayClosed && (r.status === 'submitted' || r.status === 'rejected'));
   if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
@@ -865,7 +868,7 @@ function renderList() {
   const places = Object.keys(placeCounts).sort((a, b) => placeCounts[b] - placeCounts[a] || a.localeCompare(b, 'ar'));
   if (S.placeFilter && !placeCounts[S.placeFilter]) S.placeFilter = '';
   const allList = list;
-  if (seqQ) list = list.filter(r => String(r.seq).includes(seqQ));
+  if (seqQ) list = list.filter(r => /^\d{1,7}$/.test(seqQ) ? String(r.seq).includes(seqQ.replace(/^0+/, '') || '#') : fmtSeq(r.seq).includes(seqQ));
   if (S.placeFilter) list = list.filter(r => placeOf(r) === S.placeFilter);
   const chips = places.length || S.placeFilter ? `
     <div class="card" style="padding:10px"><div class="hint" style="margin:0 0 6px">فلتر حسب المكان</div>
@@ -884,7 +887,7 @@ function renderList() {
       </div>
     </div>
     ${S.role !== 'employee' ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>بحث برقم التسلسل</label><input id="seqQ" inputmode="numeric" value="${esc(S.seqQ || '')}" placeholder="اكتب رقم التقرير، مثال: 10"></div>
-      <div class="hint" style="margin:8px 0 0">${gaps.length ? `أرقام ناقصة بين 1 و${maxSeq}: <b style="color:#b42318">${gaps.join('، ')}</b> (ممكن تكون مسودة لسه ما اتبعتتش)` : `مفيش أرقام ناقصة (من 1 لـ ${maxSeq})`}</div></div>` : ''}
+      <div class="hint" style="margin:8px 0 0">${gaps.length ? `أرقام ناقصة بين ${fmtSeq(1)} و${fmtSeq(maxSeq)}: <b style="color:#b42318">${gaps.map(fmtSeq).join('، ')}</b> (ممكن تكون مسودة لسه ما اتبعتتش)` : `مفيش أرقام ناقصة (من ${fmtSeq(1)} لـ ${fmtSeq(maxSeq)})`}</div></div>` : ''}
     ${chips}
     ${list.length ? ((S.role === 'ops' || S.role === 'admin') && list.some(r => r.resubmitted && r.status === 'submitted') ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${list.filter(r => r.resubmitted && r.status === 'submitted').length}</span><div class="hint" style="margin:2px 0 0">تقارير اترفضت وعدّلها الموظف وبعتها تاني.</div></div>${list.filter(r => r.resubmitted && r.status === 'submitted').map(r => reportCard(r)).join('')}<div class="card" style="padding:10px"><b>باقي التقارير</b></div>${list.filter(r => !(r.resubmitted && r.status === 'submitted')).map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش غيرها.</div></div>'}` : list.map(r => reportCard(r)).join('')) : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
@@ -967,7 +970,7 @@ function reportCard(r) {
   const equipCount = (r.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
   return `
     <div class="rep" data-rep="${r.id}">
-      <div class="seq">#${r.seq}</div>
+      <div class="seq">#${fmtSeq(r.seq)}</div>
       <div class="body">
         <div class="t">${esc(contractors || 'بدون مقاول')}</div>
         <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.employee?.name || '')} · ${equipCount} معدة</div>
@@ -998,7 +1001,7 @@ function openReport(id) {
     if (r.status !== 'canceled') actions.push(`<button class="btn small danger" id="mCancel">إلغاء التقرير</button>`);
   }
   actions.push(`<button class="btn small ghost" onclick="__closeModal()">إغلاق</button>`);
-  modal(`<h3>تقرير رقم ${r.seq} ${statusBadge(r.status)}</h3>
+  modal(`<h3>تقرير رقم ${fmtSeq(r.seq)} ${statusBadge(r.status)}</h3>
     <p class="hint">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '')} ${r.client ? '· ' + esc(r.client) : ''}</p>
     ${rowsHTML}
     <p style="margin-top:10px">ساعات العمل: <b>${fmt(t.work)}</b> · الانتظار: <b>${fmt(t.wait)}</b> · الخصم: <b>${fmt(t.discH)} ساعة</b></p>
@@ -1010,7 +1013,7 @@ function openReport(id) {
   if ($('#mConfirm')) $('#mConfirm').onclick = async () => { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('تم اعتماد التقرير'); };
   if ($('#mCancel')) $('#mCancel').onclick = async () => { await api.updateReport(r.id, { status: 'canceled' }); closeModal(); toast('اتلغى التقرير'); };
   if ($('#mReject')) $('#mReject').onclick = () => {
-    modal(`<h3>رفض التقرير رقم ${r.seq}</h3><p class="hint">هيرجع للموظف في تاب «المرفوضة». اكتب سبب الرفض (إجباري).</p>
+    modal(`<h3>رفض التقرير رقم ${fmtSeq(r.seq)}</h3><p class="hint">هيرجع للموظف في تاب «المرفوضة». اكتب سبب الرفض (إجباري).</p>
       <div class="field"><textarea id="rjWhy" rows="3" placeholder="اكتب السبب بعد «مرفوض بسبب»"></textarea></div>
       <div class="acts" style="margin-top:10px"><button class="btn small danger" id="rjGo">رفض وإرجاع</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
     $('#rjGo').onclick = async () => { if (!($('#rjWhy').value || '').trim()) { toast('لازم تكتب سبب الرفض'); return; } try { await api.updateReport(r.id, { status: 'rejected', rejectReason: ($('#rjWhy').value || '').trim() }); closeModal(); toast('اترفض التقرير ورجع للموظف'); } catch (e) { toast(e.message || 'مشكلة'); } };
@@ -1061,7 +1064,7 @@ function sheetHTML(rep, copy) {
         <div style="font-size:9.5pt">${esc(rep.place || '')}${rep.client ? ' — ' + esc(rep.client) : ''}</div>
       </div>
       <div class="meta">
-        <div class="seqbig">رقم التقرير: <b>${rep.seq}</b></div>
+        <div class="seqbig">رقم التقرير: <b>${fmtSeq(rep.seq)}</b></div>
         <div><b>التاريخ:</b> ${fmtDate(rep.date)}</div>
         <div><b>الوردية:</b> ${shiftLabel(rep)}</div>
       </div>
@@ -1084,7 +1087,7 @@ function sheetHTML(rep, copy) {
       <div class="box">توقيع مشرف الوردية</div>
       <div class="box">${money ? 'الحسابات' : 'إدارة التشغيل'}</div>
     </div>
-    <div class="copy">${money ? 'نسخة الحسابات' : 'نسخة إدارة التشغيل'} — تقرير رقم ${rep.seq}</div>
+    <div class="copy">${money ? 'نسخة الحسابات' : 'نسخة إدارة التشغيل'} — تقرير رقم ${fmtSeq(rep.seq)}</div>
   </section>`;
 }
 function printReport(rep) {
@@ -1248,7 +1251,7 @@ async function renderHealth(runTest) {
         <div class="field"><label>الوضع</label><div><b>${api.mode === 'firestore' ? 'Firebase متصل' : (api.mode === 'server' ? 'سيرفر الشركة (SQLite)' : 'معاينة محلية (مفيش قاعدة بيانات)')}</b></div></div>
         <div class="field"><label>حالة الشبكة</label><div><b>${navigator.onLine ? 'الجهاز متصل بالإنترنت' : 'الجهاز مش متصل'}</b></div></div>
         <div class="field"><label>عدد التقارير</label><div><b>${fmt((S.reports || []).length)}</b></div></div>
-        <div class="field"><label>آخر تقرير</label><div><b>${(S.reports || []).length ? '#' + fmt(S.reports[0].seq) + ' · ' + fmtDate(S.reports[0].date || '') : '—'}</b></div></div>
+        <div class="field"><label>آخر تقرير</label><div><b>${(S.reports || []).length ? '#' + fmtSeq(S.reports[0].seq) + ' · ' + fmtDate(S.reports[0].date || '') : '—'}</b></div></div>
       </div>
       <p class="hint" style="margin-top:8px">الاختبار بيكتب سطر صغير في قاعدة البيانات ويقراه تاني، فلو رد يبقى الاتصال شغال فعلًا مش مجرد إن الجهاز على النت.</p>
     </div>
@@ -1476,7 +1479,7 @@ function statementSheet(st, month) {
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
     <table><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${r.seq}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
+    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="4">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
     ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
     ${st.unconfirmed ? `<div class="notes">* تقارير لسه غير معتمدة (${st.unconfirmed}). الكشف مبدئي لحد اعتمادها.</div>` : ''}
@@ -1620,7 +1623,7 @@ function renderStock() {
     const r = sent.find(x => x.id === S.stockRep);
     if (r) {
       view.innerHTML = `<div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between">
-        <div><b>تقرير رقم ${r.seq}</b><div class="hint">${fmtDate(r.date)} · ${esc(placeOf(r))}</div></div>
+        <div><b>تقرير رقم ${fmtSeq(r.seq)}</b><div class="hint">${fmtDate(r.date)} · ${esc(placeOf(r))}</div></div>
         <div style="display:flex;gap:6px"><button class="btn small gold" id="stPrint">طباعة</button><button class="btn small ghost" id="stBack">رجوع</button></div></div>
         ${sheetHTML(r, 'ops')}`;
       $('#stBack').onclick = () => { S.stockRep = ''; renderStock(); window.scrollTo(0, 0); };
