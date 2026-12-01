@@ -1048,7 +1048,7 @@ function openReport(id) {
   const tdS = 'border:1px solid #e2e8f0;padding:4px;text-align:center';
   const rowsHTML = (r.contractors || []).map(c => `
     <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
-      <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px;min-width:560px">
+      <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px;">
         <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">الكود</th><th style="${tdS}">عمل</th><th style="${tdS}">انتظار</th><th style="${tdS}">خصم</th><th style="${tdS}">توقف</th>${moneyCols ? `<th style="${tdS}">سعر الساعة</th><th style="${tdS}">المستحق</th>` : ''}<th style="${tdS}">ملاحظات</th></tr>
         ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
       </table>
