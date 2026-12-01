@@ -2103,67 +2103,84 @@ async function renderArchived() {
   }
   const names = Array.from(new Set([...months.map(x => x.month), ...reps.map(r => monthOf(r))])).filter(Boolean).sort().reverse();
   const info = (m) => months.find(x => x.month === m) || {};
-  view.innerHTML = `
-    <div class="card">
-      <h2><span class="n">أ</span> المؤرشف</h2>
-      <p class="hint" style="margin:-4px 0 0">الشهور المقفولة وتقاريرها. التقارير هنا للعرض والطباعة بس — «إرجاع الشهر» بينقل تقاريره تاني لقايمة التقارير النشطة عند الكل.</p>
-    </div>
-    ${names.length ? names.map(m => {
-      const list = reps.filter(r => monthOf(r) === m);
-      const inf = info(m);
-      const ctCnt = new Map();
-      list.forEach(r => (r.contractors || []).forEach(c => { const nm = (c.name || '').trim() || 'بدون اسم'; ctCnt.set(nm, (ctCnt.get(nm) || 0) + 1); }));
-      const cts = Array.from(ctCnt.keys()).sort((a, b) => a.localeCompare(b, 'ar'));
-      const sel = (S.archCt || {})[m] || '';
-      const shown = sel ? list.filter(r => (r.contractors || []).some(c => ((c.name || '').trim() || 'بدون اسم') === sel)) : list;
-      return `<div class="card">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <div style="flex:1;min-width:140px"><b style="font-size:16px">${monthLabel(m)}</b>
-            <div class="hint">${list.length} تقرير${inf.closed_at ? ' · اتقفل ' + fmtDate(String(inf.closed_at).slice(0, 10)) : ''}${inf.closed_by ? ' · بواسطة ' + esc(inf.closed_by) : ''}</div></div>
-          <button class="btn small" data-xls="${m}">إكسل كل المقاولين</button>
-          <button class="btn small gold" data-rest="${m}">إرجاع الشهر للتقارير</button>
-        </div>
-        ${cts.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">
-          <button class="btn small ${sel ? 'ghost' : 'gold'}" data-archct="${m}|">الكل (${list.length})</button>
-          ${cts.map(nm => `<button class="btn small ${sel === nm ? 'gold' : 'ghost'}" data-archct="${m}|${esc(nm)}">${esc(nm)} (${ctCnt.get(nm)})</button>`).join('')}
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
-          ${cts.map(nm => `<button class="btn small ghost" data-xlsct="${m}|${esc(nm)}">إكسل: ${esc(nm)}</button>`).join('')}
-        </div>` : ''}
-        ${shown.length ? `<div style="margin-top:10px">${shown.map(r => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status)}</div>`).join('')}</div>` : `<div class="hint" style="margin-top:8px">${sel ? 'مفيش تقارير للمقاول ده في الشهر ده.' : 'مفيش تقارير محفوظة للشهر ده (ممكن تكون اتحذفت بعد الأرشفة).'}</div>`}
+  const selM = S.archMonth && names.includes(S.archMonth) ? S.archMonth : null;
+  if (!selM) {
+    view.innerHTML = `
+      <div class="card">
+        <h2><span class="n">أ</span> المؤرشف</h2>
+        <p class="hint" style="margin:-4px 0 0">الشهور المقفولة. اضغط على الشهر عشان تفتح تقاريره وكشوف المقاولين بتوعه.</p>
+      </div>
+      ${names.length ? names.map(m => {
+        const list = reps.filter(r => monthOf(r) === m);
+        const inf = info(m);
+        return `<div class="rep" data-amonth="${m}"><div class="seq">${list.length}</div><div class="body"><div class="t">${monthLabel(m)}</div><div class="m">${list.length} تقرير${inf.closed_at ? ' · اتقفل ' + fmtDate(String(inf.closed_at).slice(0, 10)) : ''}${inf.closed_by ? ' · بواسطة ' + esc(inf.closed_by) : ''}</div></div><span style="color:var(--muted)">‹</span></div>`;
+      }).join('') : '<div class="card"><div class="empty">مفيش شهور مؤرشفة لسه. لما تقفل شهر من «الإقفال الشهري» هيظهر هنا.</div></div>'}`;
+    $$('[data-amonth]').forEach(n => n.onclick = () => { S.archMonth = n.dataset.amonth; render(); window.scrollTo(0, 0); });
+    return;
+  }
+  const m = selM;
+  const list = reps.filter(r => monthOf(r) === m);
+  const inf = info(m);
+  const ctCnt = new Map();
+  list.forEach(r => (r.contractors || []).forEach(c => { const nm = (c.name || '').trim() || 'بدون اسم'; ctCnt.set(nm, (ctCnt.get(nm) || 0) + 1); }));
+  const cts = Array.from(ctCnt.keys()).sort((a, b) => a.localeCompare(b, 'ar'));
+  const sel = (S.archCt || {})[m] || '';
+  const repRow = (r) => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status)}</div>`;
+  if (!sel) {
+    // شاشة الشهر: قائمة المقاولين بس
+    view.innerHTML = `
+      <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button class="btn ghost small" id="archBack">→ المؤرشف</button>
+        <div style="flex:1;min-width:140px"><b style="font-size:16px">${monthLabel(m)}</b>
+          <div class="hint">${list.length} تقرير${inf.closed_at ? ' · اتقفل ' + fmtDate(String(inf.closed_at).slice(0, 10)) : ''}${inf.closed_by ? ' · بواسطة ' + esc(inf.closed_by) : ''}</div></div>
+        <button class="btn small" id="archXlsAll">إكسل كل المقاولين</button>
+        <button class="btn small gold" data-rest>إرجاع الشهر للتقارير</button>
+      </div>
+      <div class="card"><h2><span class="n">م</span> مقاولين الشهر <span class="pill" style="margin-inline-start:6px">${cts.length}</span></h2>
+        <div class="rep" data-acts="ALL"><div class="seq">${list.length}</div><div class="body"><div class="t">الكل</div><div class="m">كل تقارير الشهر (${list.length})</div></div><span style="color:var(--muted)">‹</span></div>
+        ${cts.map(nm => `<div class="rep" data-acts="${esc(nm)}"><div class="seq">${ctCnt.get(nm)}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(nm)} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}
       </div>`;
-    }).join('') : '<div class="card"><div class="empty">مفيش شهور مؤرشفة لسه. لما تقفل شهر من «الإقفال الشهري» هيظهر هنا.</div></div>'}
-  `;
-  $$('[data-arch]').forEach(n => n.onclick = () => openReport(n.dataset.arch));
-  $$('[data-xls]').forEach(n => n.onclick = () => {
-    const m = n.dataset.xls;
-    const list = reps.filter(r => monthOf(r) === m);
-    exportContractorsXlsx(list, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`);
-    toast('نزل ملف إكسل مقاولين ' + monthLabel(m));
-  });
-  $$('[data-archct]').forEach(n => n.onclick = () => {
-    const i = n.dataset.archct.indexOf('|');
-    const m = n.dataset.archct.slice(0, i), nm = n.dataset.archct.slice(i + 1);
-    S.archCt = S.archCt || {}; S.archCt[m] = nm || null;
-    render();
-  });
-  $$('[data-xlsct]').forEach(n => n.onclick = () => {
-    const i = n.dataset.xlsct.indexOf('|');
-    const m = n.dataset.xlsct.slice(0, i), nm = n.dataset.xlsct.slice(i + 1);
-    const list = reps.filter(r => monthOf(r) === m)
-      .map(r => ({ ...r, contractors: (r.contractors || []).filter(c => ((c.name || '').trim() || 'بدون اسم') === nm) }))
-      .filter(r => r.contractors.length);
-    exportContractorsXlsx(list, monthLabel(m), `contractor-${nm}-${m}.xlsx`);
-    toast('نزل ملف إكسل ' + nm + ' · ' + monthLabel(m));
-  });
+    $('#archBack').onclick = () => { S.archMonth = null; render(); window.scrollTo(0, 0); };
+    $('#archXlsAll').onclick = () => {
+      exportContractorsXlsx(list, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`);
+      toast('نزل ملف إكسل مقاولين ' + monthLabel(m));
+    };
+    $$('[data-acts]').forEach(n => n.onclick = () => { S.archCt = S.archCt || {}; S.archCt[m] = n.dataset.acts; render(); window.scrollTo(0, 0); });
+  } else {
+    // شاشة تقارير مقاول (أو الكل)
+    const isAll = sel === 'ALL';
+    const shown = isAll ? list : list.filter(r => (r.contractors || []).some(c => ((c.name || '').trim() || 'بدون اسم') === sel));
+    view.innerHTML = `
+      <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button class="btn ghost small" id="archBack2">→ ${monthLabel(m)}</button>
+        <div style="flex:1;min-width:140px"><b style="font-size:16px">${isAll ? 'كل المقاولين' : esc(sel)}</b>
+          <div class="hint">${monthLabel(m)} · ${shown.length} تقرير</div></div>
+        <button class="btn small" id="archXlsCt">إكسل ${isAll ? 'كل المقاولين' : 'المقاول'}</button>
+      </div>
+      ${shown.length ? shown.map(repRow).join('') : '<div class="card"><div class="empty">مفيش تقارير هنا.</div></div>'}`;
+    $('#archBack2').onclick = () => { S.archCt[m] = null; render(); window.scrollTo(0, 0); };
+    $('#archXlsCt').onclick = () => {
+      if (isAll) {
+        exportContractorsXlsx(list, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`);
+        toast('نزل ملف إكسل مقاولين ' + monthLabel(m));
+      } else {
+        const one = list.map(r => ({ ...r, contractors: (r.contractors || []).filter(c => ((c.name || '').trim() || 'بدون اسم') === sel) }))
+          .filter(r => r.contractors.length);
+        exportContractorsXlsx(one, monthLabel(m), `contractor-${sel}-${m}.xlsx`);
+        toast('نزل ملف إكسل ' + sel + ' · ' + monthLabel(m));
+      }
+    };
+    $$('[data-arch]').forEach(n => n.onclick = () => openReport(n.dataset.arch));
+  }
   $$('[data-rest]').forEach(n => n.onclick = () => {
-    const m = n.dataset.rest;
     confirmBox(`إرجاع شهر ${monthLabel(m)} من الأرشيف؟ كل تقاريره هتظهر تاني في قايمة التقارير النشطة عند الحسابات والتشغيل والموظفين، وتقدر تقفله تاني في أي وقت.`).then(async (ok) => {
       if (!ok) return;
-      try { await api.reopenMonth(m); S.arch = null; toast('الشهر رجع للتقارير النشطة'); render(); }
+      try { await api.reopenMonth(m); S.arch = null; S.archMonth = null; toast('الشهر رجع للتقارير النشطة'); render(); }
       catch (e) { toast(e.message || 'مشكلة'); }
     });
   });
+
+
 }
 
 function renderClose() {
@@ -2517,7 +2534,7 @@ $('#tabs').addEventListener('click', (e) => {
   S.printing = false; S.tab = b.dataset.tab;
   S.stockRep = '';
   if (S.tab === 'equip' || S.tab === 'pricing') S.eqView = null;
-  if (S.tab === 'archived') S.arch = null;
+  if (S.tab === 'archived') { S.arch = null; S.archMonth = null; }
   render();
 });
 view.addEventListener('click', (e) => {
