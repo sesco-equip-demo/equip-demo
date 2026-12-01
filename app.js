@@ -23,8 +23,8 @@ function toast(msg, ms = 3200) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { toastEl.hidden = true; }, ms);
 }
-function modal(html) {
-  modalEl.innerHTML = `<div class="box">${html}</div>`;
+function modal(html, cls) {
+  modalEl.innerHTML = `<div class="box ${cls || ''}">${html}</div>`;
   modalEl.hidden = false;
   modalEl.onclick = (e) => { if (e.target === modalEl) closeModal(); };
 }
@@ -369,7 +369,7 @@ function paintConn() {
 }
 const isTyping = () => { const el = document.activeElement; return !!el && view.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'); };
 function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock')) render(); }
-function renderIfPrices() { if (S.printing || isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip')) render(); }
+function renderIfPrices() { if (S.printing || isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip' || S.tab === 'pricing')) render(); }
 
 /* ================= pricing math ================= */
 const eqName = (x) => (x.type || '') + (x.model ? ' – ' + x.model : '');
@@ -1048,7 +1048,7 @@ function openReport(id) {
   const tdS = 'border:1px solid #e2e8f0;padding:4px;text-align:center';
   const rowsHTML = (r.contractors || []).map(c => `
     <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
-      <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px">
+      <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px;min-width:560px">
         <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">الكود</th><th style="${tdS}">عمل</th><th style="${tdS}">انتظار</th><th style="${tdS}">خصم</th><th style="${tdS}">توقف</th>${moneyCols ? `<th style="${tdS}">سعر الساعة</th><th style="${tdS}">المستحق</th>` : ''}<th style="${tdS}">ملاحظات</th></tr>
         ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
       </table>
@@ -1072,7 +1072,7 @@ function openReport(id) {
     ${money}
     ${r.notes ? `<p class="hint">ملاحظات: ${esc(r.notes)}</p>` : ''}
     ${r.status === 'rejected' ? `<p style="color:#b42318"><b>مرفوض بسبب:</b> ${esc(r.rejectReason || '—')}</p>` : ''}
-    <div class="acts" style="margin-top:12px;flex-wrap:wrap">${actions.join('')}</div>`);
+    <div class="acts" style="margin-top:12px;flex-wrap:wrap">${actions.join('')}</div>`, 'wide');
   $('#mPrint').onclick = () => { closeModal(); printReport(r); };
   if ($('#mConfirm')) $('#mConfirm').onclick = async () => { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('تم اعتماد التقرير'); };
   if ($('#mCancel')) $('#mCancel').onclick = async () => { await api.updateReport(r.id, { status: 'canceled' }); closeModal(); toast('اتلغى التقرير'); };
@@ -1179,34 +1179,53 @@ function printReport(rep) {
 }
 
 /* ================= prices ================= */
-function renderEquip() {
-  const canEdit = S.role === 'accounting' || (S.role === 'admin' && !!adminSession());
-  if (!canEdit) { renderForm(); return; }
+function renderEquip(ro) {
+  if (ro === undefined) ro = S.tab !== 'pricing';
+  const canSee = S.role === 'accounting' || (S.role === 'admin' && !!adminSession());
+  if (!canSee) { renderForm(); return; }
   if (S.eqView && !contractorsAll().includes(S.eqView)) S.eqView = null;
-  if (S.eqView) renderContractorEquip(S.eqView); else renderContractorsList();
+  if (S.eqView) renderContractorEquip(S.eqView, ro); else renderContractorsList(ro);
 }
-function renderContractorsList() {
+function renderContractorsList(ro) {
   const names = contractorsAll();
   const q = (S.eqQuery || '').trim().toLowerCase();
   const cnt = (n) => (S.equipment || []).filter(e => e.contractor === n).length + derivedEquipFor(n).length;
   const shown = names.filter(n => !q || n.toLowerCase().includes(q));
   view.innerHTML = `
-    <div class="card">
+    ${ro ? `<div class="card"><div class="hint">عرض فقط — إضافة مقاول أو معدة أو تغيير سعر بيتعمل من تبويب «إضافة سعر».</div></div>` : ''}
+    ${ro ? '' : `<div class="card">
       <h2><span class="n">+</span> إضافة مقاول</h2>
       <div style="display:flex;gap:8px"><input id="ctN" placeholder="اسم المقاول" style="flex:1;font:inherit;padding:12px;border:1px solid var(--line);border-radius:12px"><button class="btn gold small" id="ctAdd">إضافة</button></div>
       <p class="hint" style="margin-top:8px">اكتب اسم المقاول، وبعدها افتحه وسجّل معداته وأسعارها. الأسعار ظاهرة للحسابات والمسؤولين بس.</p>
-    </div>
+    </div>`}
     ${names.length > 6 ? `<div class="card" style="padding:12px"><div class="field"><label>بحث</label><input id="eqQ" value="${esc(S.eqQuery || '')}" placeholder="ابحث باسم المقاول"></div></div>` : ''}
     <div class="card"><h2>المقاولين <span class="pill" style="margin-inline-start:6px">${names.length}</span></h2>
       ${shown.length ? shown.map(n => `<div class="rep" data-ct="${esc(n)}"><div class="seq">${cnt(n)}</div><div class="body"><div class="t">${esc(n)}</div><div class="m">${cnt(n)} معدة</div></div><span style="color:var(--muted)">‹</span></div>`).join('') : `<div class="empty">${names.length ? 'مفيش نتايج.' : 'لسه مفيش مقاولين. ضيف أول مقاول من فوق.'}</div>`}
     </div>`;
-  $('#ctAdd').onclick = async () => { const nm = $('#ctN').value.trim(); try { await api.ctAdd(nm); toast('اتضاف المقاول'); S.eqView = nm; renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); } };
+  if ($('#ctAdd')) $('#ctAdd').onclick = async () => { const nm = $('#ctN').value.trim(); try { await api.ctAdd(nm); toast('اتضاف المقاول'); S.eqView = nm; renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); } };
   if ($('#eqQ')) $('#eqQ').oninput = (e) => { S.eqQuery = e.target.value; const pos = e.target.selectionStart; renderContractorsList(); const el = $('#eqQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $$('[data-ct]').forEach(n => n.onclick = () => { S.eqView = n.dataset.ct; S.eqQuery = ''; renderEquip(); window.scrollTo(0, 0); });
 }
-function renderContractorEquip(name) {
+function renderContractorEquip(name, ro) {
   const list = (S.equipment || []).filter(e => e.contractor === name).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
   const extra = derivedEquipFor(name).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
+  if (ro) {
+    const tdS = 'border:1px solid #e2e8f0;padding:6px;text-align:center';
+    view.innerHTML = `
+    <div class="card" style="display:flex;align-items:center;gap:10px">
+      <button class="btn ghost small" id="eqBack">→ المقاولين</button>
+      <div style="flex:1;min-width:0"><b style="font-size:16px">${esc(name)}</b><div class="hint">${list.length + extra.length} معدة · عرض فقط — التعديل من تبويب «إضافة سعر»</div></div>
+    </div>
+    <div class="card"><h2>معدات ${esc(name)}</h2>
+      ${(list.length || extra.length) ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+        <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">الكود</th><th style="${tdS}">سعر العمل / ساعة</th><th style="${tdS}">سعر الانتظار / ساعة</th><th style="${tdS}">بدون سائق (مبلغ مقطوع)</th></tr>
+        ${list.map(e => `<tr><td style="${tdS}">${esc(e.name)}</td><td style="${tdS}">${esc(e.code || '—')}</td><td style="${tdS}">${fmt(e.work || 0)}</td><td style="${tdS}">${fmt(e.wait || 0)}</td><td style="${tdS}">${fmt(e.wait_nd || 0)}</td></tr>`).join('')}
+        ${extra.map(x => `<tr style="background:#fff8e6"><td style="${tdS}">${esc(x.name)}</td><td style="${tdS}">${esc(x.code || '—')}</td><td style="${tdS}" colspan="3">لسه متسعّرتش — سعّرها من تبويب «إضافة سعر»</td></tr>`).join('')}
+      </table></div>` : '<div class="empty">مفيش معدات للمقاول ده لسه.</div>'}
+    </div>`;
+    $('#eqBack').onclick = () => { S.eqView = null; renderEquip(); };
+    return;
+  }
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;gap:10px">
       <button class="btn ghost small" id="eqBack">→ المقاولين</button>
@@ -2108,6 +2127,7 @@ function render() {
   else if (S.tab === 'stock') { if (S.role === 'employee') renderStock(); else renderList(); }
   else if (S.tab === 'rejected') { if (S.role === 'employee') renderRejected(); else renderList(); }
   else if (S.tab === 'prices' || S.tab === 'equip') renderEquip();
+  else if (S.tab === 'pricing') renderEquip(false);
   else if (S.tab === 'health') renderHealth(false);
   else if (S.tab === 'dayclose') { if (S.role === 'ops' || S.role === 'admin') renderDayClose(); else renderForm(); }
   else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
@@ -2122,7 +2142,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (!b || b.hidden) return;
   S.printing = false; S.tab = b.dataset.tab;
   S.stockRep = '';
-  if (S.tab === 'equip') S.eqView = null;
+  if (S.tab === 'equip' || S.tab === 'pricing') S.eqView = null;
   render();
 });
 view.addEventListener('click', (e) => {
