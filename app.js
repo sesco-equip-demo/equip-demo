@@ -163,6 +163,10 @@ const api = {
     this.weekly = async () => call('GET', '/api/weekly');
     this.closeWeek = async (s, e) => { await call('POST', '/api/close-week', { start: s, end: e }); S.weeks = null; await this.refresh(); };
     this.reopenWeek = async (wk) => { await call('POST', '/api/reopen-week', { wk }); S.weeks = null; await this.refresh(); };
+    this.closings = async () => call('GET', '/api/closings');
+    this.closeContractor = async (contractor) => { const r = await call('POST', '/api/close-contractor', { contractor }); S.weeks = null; await this.refresh(); return r; };
+    this.reopenClosing = async (id) => { await call('POST', '/api/reopen-closing', { id }); S.weeks = null; await this.refresh(); };
+    this.payClosing = async (id, paid) => { await call('POST', '/api/pay-closing', { id, paid }); S.weeks = null; await this.refresh(); };
     this.allReports = async () => call('GET', '/api/reports?all=1');
     this.reopenMonth = async (m) => { await call('POST', '/api/reopen-month', { month: m }); await this.refresh(); };
     this.purgeMonth = async (m, word) => { const r = await call('POST', '/api/purge-month', { month: m, confirm: word }); await this.refresh(); return r.deleted; };
@@ -901,9 +905,11 @@ const ctName = (c) => ((c && c.name) || '').trim() || 'بدون اسم';
 const onlyCt = (reps, name) => reps.map(r => ({ ...r, contractors: (r.contractors || []).filter(c => ctName(c) === name) })).filter(r => r.contractors.length);
 const monthEnd = (m) => { const [y, mm] = String(m).split('-').map(Number); return isoD(new Date(y, mm, 0)); };
 const periodLabel = (from, to) => from && to ? `من ${fmtDate(from)} لـ ${fmtDate(to)}` : from ? `من ${fmtDate(from)}` : to ? `لـ ${fmtDate(to)}` : 'كل الفترات';
+const clNo = (cl) => 'CL-' + String(cl && cl.id || 0).padStart(4, '0');
 async function ensureWeeks() {
-  if (api.mode !== 'server') { S.weeks = S.weeks || { today: todayCairo(), closed: [], reopened: [] }; return; }
+  if (api.mode !== 'server') { S.weeks = S.weeks || { today: todayCairo(), closed: [], reopened: [] }; S.closings = S.closings || []; return; }
   try { S.weeks = await api.weekly(); } catch (e) { S.weeks = { today: todayCairo(), closed: [], reopened: [] }; }
+  try { S.closings = await api.closings(); } catch (e) { S.closings = []; }
 }
 /* حالة الأسبوع: فتح يدوي يكسب، بعده قفل يدوي، وإلا قفل تلقائي لو الجمعة/آخر الشهر فاتت بتوقيت القاهرة */
 const weekState = (w) => {
@@ -1927,11 +1933,11 @@ function statementsIn(reps) {
   list.forEach(st => st.rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.seq - b.seq));
   return list.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
-function statementSheet(st, label) {
+function statementSheet(st, label, meta) {
   return `<section class="sheet">
     ${printBrand()}
     <div class="hdr"><div><h2>كشف حساب مقاول</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
-      <div class="meta"><div><b>الفترة:</b> ${esc(label)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div></div></div>
+      <div class="meta">${meta ? `<div><b>رقم القفل:</b> ${esc(meta.no)}</div>` : ''}<div><b>الفترة:</b> ${esc(label)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div><div><b>حالة السداد:</b> ${meta ? (meta.paid ? 'مدفوع ✓' + (meta.paidAt ? ' ' + fmtDate(String(meta.paidAt).slice(0, 10)) : '') : 'غير مدفوع') : '—'}</div></div></div>
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
     <table><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
@@ -2339,11 +2345,27 @@ async function renderWeekly() {
   const reps = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
   const byWk = new Map();
   for (const r of reps) {
+    if (r.closing && r.closing.id) continue;
     const w = weekOfDate(r.date); if (!w) continue;
     if (!byWk.has(w.start)) byWk.set(w.start, { start: w.start, end: w.end, month: w.month, list: [] });
     byWk.get(w.start).list.push(r);
   }
   const weeks = Array.from(byWk.values()).sort((a, b) => b.start.localeCompare(a.start));
+  if (S.clSel) {
+    const cl = (S.closings || []).find(x => +x.id === +S.clSel);
+    const pool = cl ? reps.filter(r => r.closing && +r.closing.id === cl.id) : [];
+    if (cl && pool.length) {
+      return renderCtPeriod({
+        key: 'cl', name: cl.contractor, pool,
+        defFrom: cl.from_date, defTo: cl.to_date,
+        title: `قفل ${clNo(cl)} · ${esc(cl.contractor)}`,
+        subtitle: `من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)}`,
+        closing: cl,
+        back: () => { S.clSel = null; render(); window.scrollTo(0, 0); }
+      });
+    }
+    S.clSel = null;
+  }
   const cur = weeks.find(x => x.start === S.wkSel);
   if (S.wkSel && !cur) { S.wkSel = null; S.wkCt = null; }
   if (cur && S.wkCt) {
@@ -2390,16 +2412,44 @@ async function renderWeekly() {
     };
     return;
   }
+  const open = reps.filter(r => !(r.closing && r.closing.id));
+  const ctMap = new Map();
+  for (const r of open) for (const c of (r.contractors || [])) {
+    const nm = ctName(c);
+    if (!ctMap.has(nm)) ctMap.set(nm, { name: nm, count: 0, unconf: 0, min: r.date, max: r.date });
+    const x = ctMap.get(nm); x.count++;
+    if (r.status !== 'confirmed') x.unconf++;
+    if (r.date < x.min) x.min = r.date;
+    if (r.date > x.max) x.max = r.date;
+  }
+  const ctsOpen = Array.from(ctMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const closings = (S.closings || []).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
+  const canCl = api.mode === 'server';
   view.innerHTML = `
     <div class="card">
-      <h2><span class="n">س</span> التقفيل الأسبوعي</h2>
-      <p class="hint" style="margin:-4px 0 0">كل شهر متقسّم لأسابيع: أول أسبوع من يوم 1 لحد أول جمعة، وبعدها من السبت للجمعة، وآخر أسبوع لحد آخر الشهر. الأسبوع بيتقفل تلقائيًا في نهايته (بتوقيت القاهرة)، وتقدر تعيد فتحه لو احتجت. الأسابيع المقفولة بتتجمع في «التقفيل الشهري» لحد ما الشهر يتقفل.</p>
+      <h2><span class="n">م</span> تقفيل مقاول</h2>
+      <p class="hint" style="margin:-4px 0 0">لما مقاول يخلّص شغله مع الشركة، اقفل كشفه من هنا: القفل بيشمل كل تقاريره المفتوحة من أول يوم اشتغل فيه لآخر يوم، مهما كانت المدة. أول ما يتقفل، كشف الحساب والإكسل بيجهزوا على طول. لازم كل تقاريره تكون معتمدة قبل القفل.</p>
+    </div>
+    ${ctsOpen.length ? ctsOpen.map(x => `<div class="rep"><div class="seq">${x.count}</div><div class="body"><div class="t">${esc(x.name)} ${x.unconf ? `<span class="badge" style="background:#fde8e8;color:#b3261e">${x.unconf} غير معتمد</span>` : '<span class="badge conf">جاهز للقفل</span>'}</div><div class="m">من ${fmtDate(x.min)} لـ ${fmtDate(x.max)} · ${x.count} تقرير</div></div><button class="btn small gold" data-ctclose="${esc(x.name)}" ${x.unconf || !canCl ? 'disabled' : ''}>قفّل الكشف</button></div>`).join('') : '<div class="card"><div class="empty">مفيش مقاولين عندهم تقارير مفتوحة دلوقتي.</div></div>'}
+    ${closings.length ? `<div class="card"><h2><span class="n">ق</span> التقفيلات <span class="pill" style="margin-inline-start:6px">${closings.length}</span></h2>
+      ${closings.map(cl => { const stt = statementsIn(cl.list).find(s => s.name === cl.contractor); const net = stt ? Math.round(stt.net) : 0; return `<div class="rep" data-cl="${cl.id}"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} · ${esc(cl.contractor)} ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(net)} ج · اتقفل ${fmtDate(String(cl.closed_at || '').slice(0, 10))}</div></div><span style="color:var(--muted)">‹</span></div>`; }).join('')}</div>` : ''}
+    <div class="card">
+      <h2><span class="n">س</span> الأسابيع — تقفيل تلقائي</h2>
+      <p class="hint" style="margin:-4px 0 0">كل شهر متقسّم لأسابيع: أول أسبوع من يوم 1 لحد أول جمعة، وبعدها من السبت للجمعة، وآخر أسبوع لحد آخر الشهر. الأسبوع بيتقفل تلقائيًا في نهايته (بتوقيت القاهرة)، وتقدر تعيد فتحه لو احتجت. تقارير أي مقاول اتقفل كشفه بتتحسب في قفله مش في الأسبوع. الأسابيع المقفولة بتتجمع في «التقفيل الشهري» لحد ما الشهر يتقفل.</p>
     </div>
     ${weeks.length ? weeks.map(w => {
       const st = weekState(w);
       return `<div class="rep" data-wk="${w.start}"><div class="seq">${w.list.length}</div><div class="body"><div class="t">${monthLabel(w.month)} · من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${st.closed ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.list.length} تقرير${st.manual && st.by ? ' · اتقفل بواسطة ' + esc(st.by) : st.auto ? ' · اتقفل تلقائيًا' : st.closed ? '' : ' · بيتقفل ' + fmtDate(w.end)}</div></div><span style="color:var(--muted)">‹</span></div>`;
     }).join('') : '<div class="card"><div class="empty">مفيش تقارير نشطة لسه. أول ما توصل تقارير هتظهر هنا متجمعة بالأسبوع.</div></div>'}`;
   $$('[data-wk]').forEach(n => n.onclick = () => { S.wkSel = n.dataset.wk; S.wkCt = null; render(); window.scrollTo(0, 0); });
+  $$('[data-cl]').forEach(n => n.onclick = () => { S.clSel = +n.dataset.cl; render(); window.scrollTo(0, 0); });
+  $$('[data-ctclose]').forEach(b => b.onclick = () => {
+    const nm = b.dataset.ctclose, x = ctMap.get(nm); if (!x) return;
+    confirmBox(`قفل كشف «${nm}»؟ هيشمل ${x.count} تقرير من ${fmtDate(x.min)} لـ ${fmtDate(x.max)}. الكشف والإكسل هيجهزوا على طول، وتقدر تعيد فتح القفل في أي وقت قبل تقفيل الشهر.`).then(async (ok) => {
+      if (!ok) return;
+      try { const r = await api.closeContractor(nm); toast(`اتقفل كشف ${nm} · ${r.no}`); render(); } catch (e) { toast(e.message || 'مشكلة'); }
+    });
+  });
 }
 
 /* صفحة تقارير مقاول لفترة (من/إلى) مع طباعة وإكسل — بتتستخدم في الأسبوعي وقايمة التقارير */
@@ -2413,9 +2463,10 @@ function renderCtPeriod(cfg) {
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button class="btn ghost small" id="ctb">→ رجوع</button>
-      <div style="flex:1;min-width:150px"><b style="font-size:16px">${cfg.title}</b><div class="hint">${cfg.subtitle} · ${shown.length} تقرير</div></div>
+      <div style="flex:1;min-width:150px"><b style="font-size:16px">${cfg.title}</b><div class="hint">${cfg.subtitle} · ${shown.length} تقرير${cfg.closing ? (cfg.closing.paid_at ? ' · مدفوع ✓' : ' · غير مدفوع') : ''}</div></div>
       <button class="btn small" id="ctXls">إكسل المقاول</button>
       <button class="btn small gold" id="ctPrint">طباعة كشف</button>
+      ${cfg.closing ? `<button class="btn small ${cfg.closing.paid_at ? 'ghost' : 'gold'}" id="ctPay">${cfg.closing.paid_at ? 'إلغاء السداد' : 'تسجيل سداد ✓'}</button><button class="btn small ghost" id="ctReopen">إعادة فتح القفل</button>` : ''}
     </div>
     <div class="card" style="padding:10px"><div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">
       <div class="field" style="margin:0"><label>من</label><input type="date" id="ctFrom" value="${from}"></div>
@@ -2425,12 +2476,29 @@ function renderCtPeriod(cfg) {
     ${shown.length ? shown.map(row2).join('') : '<div class="card"><div class="empty">مفيش تقارير للمقاول ده في الفترة دي.</div></div>'}`;
   $('#ctb').onclick = cfg.back;
   $('#ctGo').onclick = () => { S[cfg.key + 'From'] = $('#ctFrom').value; S[cfg.key + 'To'] = $('#ctTo').value; render(); };
-  $('#ctXls').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); exportContractorsXlsx(one, `${cfg.name} · ${lbl}`, `contractor-${cfg.name}-${from || 'all'}-${to || 'all'}.xlsx`); toast('نزل إكسل ' + cfg.name); };
-  $('#ctPrint').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); printSheets(one, `${cfg.name} · ${lbl}`); };
+  const meta = cfg.closing ? { no: clNo(cfg.closing), paid: !!cfg.closing.paid_at, paidAt: cfg.closing.paid_at, paidBy: cfg.closing.paid_by } : null;
+  const xlbl = meta ? `${meta.no} · ${cfg.name} · ${lbl}` : `${cfg.name} · ${lbl}`;
+  $('#ctXls').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); exportContractorsXlsx(one, xlbl, meta ? `closing-${meta.no}-${cfg.name}.xlsx` : `contractor-${cfg.name}-${from || 'all'}-${to || 'all'}.xlsx`); toast('نزل إكسل ' + cfg.name); };
+  $('#ctPrint').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); printSheets(one, xlbl, meta); };
+  if (cfg.closing) {
+    const cl = cfg.closing;
+    $('#ctPay').onclick = () => {
+      confirmBox(cl.paid_at ? 'إلغاء تسجيل سداد القفل ده؟' : `تسجيل سداد «${clNo(cl)} · ${cl.contractor}»؟ هيتحط عليه علامة مدفوع باسمك وتاريخ النهاردة.`).then(async (ok) => {
+        if (!ok) return;
+        try { await api.payClosing(cl.id, !cl.paid_at); toast(cl.paid_at ? 'اتشالت علامة السداد' : 'اتسجل السداد ✓'); render(); } catch (e) { toast(e.message || 'مشكلة'); }
+      });
+    };
+    $('#ctReopen').onclick = () => {
+      confirmBox(`إعادة فتح «${clNo(cl)}»؟ تقارير ${cl.contractor} هترجع مفتوحة تاني والقفل هيتمسح.`).then(async (ok) => {
+        if (!ok) return;
+        try { await api.reopenClosing(cl.id); S.clSel = null; toast('اتفتح القفل'); render(); } catch (e) { toast(e.message || 'مشكلة'); }
+      });
+    };
+  }
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
 }
 
-function printSheets(reps, label) {
+function printSheets(reps, label, meta) {
   const list = statementsIn(reps);
   view.innerHTML = `
     <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
@@ -2440,8 +2508,8 @@ function printSheets(reps, label) {
         <button class="btn small ghost" id="psBack">رجوع</button>
       </div>
     </div>
-    ${list.length ? list.map(st => statementSheet(st, label)).join('') : '<div class="card"><div class="empty">مفيش تقارير.</div></div>'}`;
-  $('#psPrint').onclick = () => { const t = document.title; document.title = 'contractor-statement'; window.print(); document.title = t; };
+    ${list.length ? list.map(st => statementSheet(st, label, meta)).join('') : '<div class="card"><div class="empty">مفيش تقارير.</div></div>'}`;
+  $('#psPrint').onclick = () => { const t = document.title; document.title = meta ? `closing-${meta.no}` : 'contractor-statement'; window.print(); document.title = t; };
   $('#psBack').onclick = () => { render(); };
 }
 
