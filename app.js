@@ -1036,6 +1036,7 @@ function toCSV(list) {
   return '\uFEFF' + rows.map(r => r.map(esc2).join(',')).join('\r\n');
 }
 /* ================= xlsx: ملف إكسل حقيقي (Office Open XML) ================= */
+/* ================= xlsx: ملف إكسل حقيقي (Office Open XML) ================= */
 function downloadBytes(name, u8, type) {
   const blob = new Blob([u8], { type });
   const a = document.createElement('a');
@@ -1119,11 +1120,11 @@ function _xStyles() {
 <xf numFmtId="164" fontId="0" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 <xf numFmtId="165" fontId="0" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="4" fillId="6" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="4" fillId="6" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
 <xf numFmtId="164" fontId="4" fillId="6" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 <xf numFmtId="165" fontId="4" fillId="6" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="5" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="5" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
 <xf numFmtId="164" fontId="5" fillId="2" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 <xf numFmtId="165" fontId="5" fillId="2" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 </cellXfs>
@@ -1185,7 +1186,7 @@ function buildContractorXlsx(reps, subtitle, logo) {
   const heads = ['التاريخ', 'رقم التقرير', 'الوردية', 'مكان العمل', 'العميل', 'من', 'إلى', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'خصم نقدي', 'توقفات'];
   if (money) heads.push('سعر الساعة', 'المستحق');
   heads.push('ملاحظات المعدة', 'الحالة');
-  const widths = [12, 10, 14, 16, 14, 9, 9, 11, 12, 11, 11, 10];
+  const widths = [12, 14, 14, 16, 14, 9, 9, 11, 12, 11, 11, 10];
   if (money) widths.push(11, 12);
   widths.push(32, 14);
   const nCols = heads.length;
@@ -1233,8 +1234,16 @@ function buildContractorXlsx(reps, subtitle, logo) {
     let zebra = 0;
     for (const g of groups) {
       const grn = rows.length + 1;
-      add(26, [{ c: 0, s: XS.grp, v: 'المعدة: ' + g.name + (g.code ? ' · الكود: ' + g.code : '') + ' · عدد المهمات: ' + g.items.length }].concat(Array.from({ length: nCols - 1 }, (_, i) => ({ c: i + 1, s: XS.grp, v: null }))));
-      merges.push(`A${grn}:${lastCol}${grn}`);
+      const gCells = [
+        { c: 0, s: XS.grp, v: 'المعدة: ' + g.name }, { c: 1, s: XS.grp, v: null }, { c: 2, s: XS.grp, v: null },
+        { c: 3, s: XS.grp, v: 'الكود: ' + (g.code || '—') }, { c: 4, s: XS.grp, v: null },
+        { c: 5, s: XS.grp, v: 'عدد المهمات: ' + g.items.length }, { c: 6, s: XS.grp, v: null }
+      ];
+      for (let i = 7; i < nCols; i++) gCells.push({ c: i, s: XS.grp, v: null });
+      add(28, gCells);
+      merges.push(`A${grn}:C${grn}`);
+      merges.push(`D${grn}:E${grn}`);
+      merges.push(`F${grn}:G${grn}`);
       let gw = 0, gq = 0, gd = 0, gc = 0, gs = 0, gm = 0;
       zebra = 0;
       for (const { r, x } of g.items) {
@@ -1250,28 +1259,31 @@ function buildContractorXlsx(reps, subtitle, logo) {
           { c: 9, s: nS, v: r2(num(x.discH)) }, { c: 10, s: mS, v: Math.round(num(x.discCash)) }, { c: 11, s: nS, v: r2(num(x.stop)) }
         ];
         if (money) cells.push({ c: 12, s: mS, v: Math.round(cc.dispRate || 0) }, { c: 13, s: mS, v: Math.round(cc.money || 0) });
-        cells.push({ c: money ? 14 : 12, s: tS, v: (noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + (x.note || '') });
+        cells.push({ c: money ? 14 : 12, s: tS, v: (noDrvOf(x) && !(x.note || '').includes('انتظار بدون سائق') ? 'انتظار بدون سائق · ' : '') + (x.note || '') });
         cells.push({ c: money ? 15 : 13, s: tS, v: stLbl(r.status) + (isArchived(r) ? ' · مؤرشف' : '') });
-        add(34, cells);
+        add(38, cells);
       }
       const srn = rows.length + 1;
-      const stCells = [{ c: 0, s: XS.sLb, v: 'إجمالي ' + g.name + (g.code ? ' · الكود: ' + g.code : '') + ' · عدد المهمات: ' + g.items.length }];
-      for (let i = 1; i <= 6; i++) stCells.push({ c: i, s: XS.sLb, v: null });
-      merges.push(`A${srn}:${_xCol(6)}${srn}`);
+      const stCells = [
+        { c: 0, s: XS.sLb, v: 'إجمالي المعدة' }, { c: 1, s: XS.sLb, v: null }, { c: 2, s: XS.sLb, v: null },
+        { c: 3, s: XS.sLb, v: 'عدد المهمات: ' + g.items.length }, { c: 4, s: XS.sLb, v: null }, { c: 5, s: XS.sLb, v: null }, { c: 6, s: XS.sLb, v: null }
+      ];
+      merges.push(`A${srn}:C${srn}`);
+      merges.push(`D${srn}:G${srn}`);
       stCells.push({ c: 7, s: XS.sN2, v: r2(gw) }, { c: 8, s: XS.sN2, v: r2(gq) }, { c: 9, s: XS.sN2, v: r2(gd) }, { c: 10, s: XS.sMn, v: Math.round(gc) }, { c: 11, s: XS.sN2, v: r2(gs) });
       if (money) { stCells.push({ c: 12, s: XS.sLb, v: null }, { c: 13, s: XS.sMn, v: gm }, { c: 14, s: XS.sLb, v: null }, { c: 15, s: XS.sLb, v: null }); }
       else { stCells.push({ c: 12, s: XS.sLb, v: null }, { c: 13, s: XS.sLb, v: null }); }
-      add(26, stCells);
+      add(28, stCells);
     }
     // الإجمالي العام
     const trn = rows.length + 1;
     const tCells = [{ c: 0, s: XS.tLb, v: 'الإجمالي العام' }];
     for (let i = 1; i <= 6; i++) tCells.push({ c: i, s: XS.tLb, v: null });
-    merges.push(`A${trn}:${_xCol(6)}${trn}`);
+    merges.push(`A${trn}:C${trn}`);
     tCells.push({ c: 7, s: XS.tN2, v: r2(tw) }, { c: 8, s: XS.tN2, v: r2(tq) }, { c: 9, s: XS.tLb, v: null }, { c: 10, s: XS.tLb, v: null }, { c: 11, s: XS.tLb, v: null });
     if (money) { tCells.push({ c: 12, s: XS.tLb, v: null }, { c: 13, s: XS.tMn, v: Math.round(tm) }, { c: 14, s: XS.tLb, v: null }, { c: 15, s: XS.tLb, v: null }); }
     else { tCells.push({ c: 12, s: XS.tLb, v: null }, { c: 13, s: XS.tLb, v: null }); }
-    add(30, tCells);
+    add(32, tCells);
     sheetDefs.push({ name: sheetName(name || 'فاضي'), model: { cols: widths, rows, merges } });
   }
   // تركيب الملف
