@@ -181,13 +181,10 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 .sheet .sigimg{max-height:52px}
 .sheet .copy{font-size:8.5pt;color:#444;text-align:center;margin-top:6px}
 @media print{
-  @page{size:A4 landscape; margin:0}
+  @page{size:auto; margin:0}
   body{background:#fff}
   .appbar,.tabs,.bar,.toast,.modal,.noprint{display:none !important}
   main{padding:0; max-width:none}
-  .sheet{box-shadow:none;margin:0;width:auto;min-height:auto;padding:10mm 9mm;page-break-after:always}
-  .sheet:last-child{page-break-after:auto}
-  .sheet table{font-size:8.5pt} .sheet th,.sheet td{padding:4px 3px}
 }
 
 /* no table cell text may spill into a neighbor, anywhere in the app */
@@ -330,52 +327,65 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
 
 .rep .seq{width:auto;min-width:46px;padding:9px 9px;font-size:12px;white-space:nowrap;flex:none;direction:ltr;text-align:center}
 
-/* print: 14pt bold */
+/* print: fluid fit — الجدول بياخد عرض الورقة كلها مهما كان مقاسها، وارتفاع الصف على قد المحتوى بس */
 @media print{
-  .sheet{padding:5mm 6mm}
-  .sheet, .sheet *{font-size:14pt !important;font-weight:700 !important;line-height:1.12 !important}
-  .sheet .hdr h2{font-size:18pt !important}
-  .sheet .hdr .meta .seqbig{font-size:16pt !important;padding:2px 10px;margin-bottom:2px}
-  .sheet .hdr .meta .seqbig b{font-size:22pt !important}
-  .sheet .hdr{padding-bottom:3px;margin-bottom:4px}
-  .sheet .kv{gap:2px 10px;margin:3px 0 4px}
-  .sheet table{margin-top:3px;table-layout:fixed}
-  .sheet th{white-space:normal !important}
-  .sheet th,.sheet td{padding:5px 4px}
-  .sheet .notes{margin-top:4px;padding:3px;min-height:14px}
-  .sheet .foot{margin-top:5px}
-  .sheet .copy{margin-top:3px}
+  .sheet{box-shadow:none;margin:0;width:100% !important;max-width:100% !important;min-height:auto;box-sizing:border-box;padding:6mm 7mm;page-break-after:always;font-size:11pt;line-height:1.3}
+  .sheet:last-child{page-break-after:auto}
+  .sheet .hdr{display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;padding-bottom:4px;margin-bottom:5px}
+  .sheet .hdr h2{font-size:16pt !important;margin:0}
+  .sheet .hdr .meta{text-align:end;font-size:10pt;line-height:1.5}
+  .sheet .hdr .meta .seqbig{font-size:13pt !important;padding:2px 10px;margin-bottom:2px}
+  .sheet .hdr .meta .seqbig b{font-size:17pt !important}
+  .sheet .kv{gap:2px 10px;margin:3px 0 5px;font-size:10pt}
   .sheet .tblwrap{overflow:visible !important}
-  .sheet th{word-break:break-word;overflow-wrap:anywhere}
+  .sheet table{width:100% !important;min-width:0 !important;table-layout:fixed;border-collapse:collapse;margin-top:3px}
+  .sheet table,.sheet table th,.sheet table td{font-size:9.5pt !important;font-weight:600 !important;line-height:1.3 !important}
+  .sheet th,.sheet td{padding:4px 3px !important;height:auto !important;word-break:break-word;overflow-wrap:anywhere}
+  .sheet th{white-space:normal !important;font-weight:700 !important}
+  .sheet tfoot td{font-weight:700 !important}
   .sheet tr{break-inside:avoid}
-  .sheet .cname{break-after:avoid;break-inside:avoid}
+  .sheet .cname{break-after:avoid;break-inside:avoid;font-size:10.5pt !important;font-weight:700 !important}
   .sheet .kv,.sheet .notes,.sheet .foot{break-inside:avoid}
+  .sheet .notes{margin-top:4px;padding:3px;min-height:14px;font-size:9.5pt}
+  .sheet .foot{margin-top:8px;font-size:10pt}
+  .sheet .copy{margin-top:3px;font-size:8.5pt}
   .sheet thead{display:table-header-group}
   .sheet .pgtag th{background:#fff;border:1px solid #333;text-align:start}
-  .sheet table.acc th,.sheet table.acc td{padding:5px 4px;word-break:break-word;overflow-wrap:anywhere}
-  .sheet table, .sheet table th, .sheet table td{font-size:10.5pt !important;font-weight:600 !important;line-height:1.3 !important}
-  .sheet table{width:100%}
-  .sheet table:not(.acc) th:nth-child(1),.sheet table:not(.acc) td:nth-child(1){width:4%}
-  .sheet table:not(.acc) th:nth-child(2),.sheet table:not(.acc) td:nth-child(2){width:16%}
-  .sheet table:not(.acc) th:nth-child(3),.sheet table:not(.acc) td:nth-child(3){width:9%}
-  .sheet table:not(.acc) th:nth-child(4),.sheet table:not(.acc) td:nth-child(4){width:8%}
-  .sheet table:not(.acc) th:nth-child(5),.sheet table:not(.acc) td:nth-child(5){width:8%}
-  .sheet table:not(.acc) th:nth-child(6),.sheet table:not(.acc) td:nth-child(6){width:10%}
-  .sheet table:not(.acc) th:nth-child(7),.sheet table:not(.acc) td:nth-child(7){width:10%}
-  .sheet table:not(.acc) th:nth-child(8),.sheet table:not(.acc) td:nth-child(8){width:9%}
-  .sheet table:not(.acc) th:nth-child(9),.sheet table:not(.acc) td:nth-child(9){width:8%}
-  .sheet table:not(.acc) th:nth-child(10),.sheet table:not(.acc) td:nth-child(10){width:18%}
+  /* كشف المقاول (11 عمود) */
+  .sheet table.stm th:nth-child(1),.sheet table.stm td:nth-child(1){width:7%}
+  .sheet table.stm th:nth-child(2),.sheet table.stm td:nth-child(2){width:7.5%}
+  .sheet table.stm th:nth-child(3),.sheet table.stm td:nth-child(3){width:11%}
+  .sheet table.stm th:nth-child(4),.sheet table.stm td:nth-child(4){width:13%}
+  .sheet table.stm th:nth-child(5),.sheet table.stm td:nth-child(5){width:6%}
+  .sheet table.stm th:nth-child(6),.sheet table.stm td:nth-child(6){width:9%}
+  .sheet table.stm th:nth-child(7),.sheet table.stm td:nth-child(7){width:7%}
+  .sheet table.stm th:nth-child(8),.sheet table.stm td:nth-child(8){width:8%}
+  .sheet table.stm th:nth-child(9),.sheet table.stm td:nth-child(9){width:9%}
+  .sheet table.stm th:nth-child(10),.sheet table.stm td:nth-child(10){width:8.5%}
+  .sheet table.stm th:nth-child(11),.sheet table.stm td:nth-child(11){width:14%}
+  /* تقرير التشغيل بدون أسعار (10 أعمدة) */
+  .sheet table:not(.acc):not(.stm) th:nth-child(1),.sheet table:not(.acc):not(.stm) td:nth-child(1){width:4%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(2),.sheet table:not(.acc):not(.stm) td:nth-child(2){width:16%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(3),.sheet table:not(.acc):not(.stm) td:nth-child(3){width:9%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(4),.sheet table:not(.acc):not(.stm) td:nth-child(4){width:8%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(5),.sheet table:not(.acc):not(.stm) td:nth-child(5){width:8%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(6),.sheet table:not(.acc):not(.stm) td:nth-child(6){width:10%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(7),.sheet table:not(.acc):not(.stm) td:nth-child(7){width:10%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(8),.sheet table:not(.acc):not(.stm) td:nth-child(8){width:9%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(9),.sheet table:not(.acc):not(.stm) td:nth-child(9){width:8%}
+  .sheet table:not(.acc):not(.stm) th:nth-child(10),.sheet table:not(.acc):not(.stm) td:nth-child(10){width:18%}
+  /* تقرير الحسابات (13 عمود) */
   .sheet table.acc th:nth-child(1),.sheet table.acc td:nth-child(1){width:3.5%}
-  .sheet table.acc th:nth-child(2),.sheet table.acc td:nth-child(2){width:13%}
-  .sheet table.acc th:nth-child(3),.sheet table.acc td:nth-child(3){width:8%}
-  .sheet table.acc th:nth-child(4),.sheet table.acc td:nth-child(4){width:7%}
-  .sheet table.acc th:nth-child(5),.sheet table.acc td:nth-child(5){width:7%}
-  .sheet table.acc th:nth-child(6),.sheet table.acc td:nth-child(6){width:8%}
-  .sheet table.acc th:nth-child(7),.sheet table.acc td:nth-child(7){width:9%}
+  .sheet table.acc th:nth-child(2),.sheet table.acc td:nth-child(2){width:12%}
+  .sheet table.acc th:nth-child(3),.sheet table.acc td:nth-child(3){width:7%}
+  .sheet table.acc th:nth-child(4),.sheet table.acc td:nth-child(4){width:6.5%}
+  .sheet table.acc th:nth-child(5),.sheet table.acc td:nth-child(5){width:6.5%}
+  .sheet table.acc th:nth-child(6),.sheet table.acc td:nth-child(6){width:7.5%}
+  .sheet table.acc th:nth-child(7),.sheet table.acc td:nth-child(7){width:7.5%}
   .sheet table.acc th:nth-child(8),.sheet table.acc td:nth-child(8){width:8%}
-  .sheet table.acc th:nth-child(9),.sheet table.acc td:nth-child(9){width:8%}
+  .sheet table.acc th:nth-child(9),.sheet table.acc td:nth-child(9){width:7.5%}
   .sheet table.acc th:nth-child(10),.sheet table.acc td:nth-child(10){width:6%}
-  .sheet table.acc th:nth-child(11),.sheet table.acc td:nth-child(11){width:8.5%}
-  .sheet table.acc th:nth-child(12),.sheet table.acc td:nth-child(12){width:8.5%}
-  .sheet table.acc th:nth-child(13),.sheet table.acc td:nth-child(13){width:11%}
+  .sheet table.acc th:nth-child(11),.sheet table.acc td:nth-child(11){width:8%}
+  .sheet table.acc th:nth-child(12),.sheet table.acc td:nth-child(12){width:12.5%}
+  .sheet table.acc th:nth-child(13),.sheet table.acc td:nth-child(13){width:7.5%}
 }
