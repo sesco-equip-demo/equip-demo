@@ -368,18 +368,25 @@ function paintConn() {
   else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
 }
 const isTyping = () => { const el = document.activeElement; return !!el && view.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'); };
-function renderIfList() { updateBadges(); if (isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock')) render(); }
-function renderIfPrices() { if (isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip')) render(); }
+function renderIfList() { updateBadges(); if (S.printing || isTyping()) return; if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock')) render(); }
+function renderIfPrices() { if (S.printing || isTyping()) return; if (S.role && (S.tab === 'prices' || S.tab === 'equip')) render(); }
 
 /* ================= pricing math ================= */
 const eqName = (x) => (x.type || '') + (x.model ? ' – ' + x.model : '');
 const eqOf = (id) => (S.equipment || []).find(e => e.id === id);
-function rateOfRow(r) {
+function rateOfRow(r, cname) {
   const e = r.eqId && eqOf(r.eqId);
   if (e && e.work != null) return { work: e.work, wait: e.wait, waitND: e.wait_nd ?? e.waitND };
-  if (r.rate) return r.rate;
+  const fr = r.rate;
+  if (fr && num(fr.work)) return fr;
+  const pool = (S.equipment || []).filter(x => x.work != null && (!cname || normName(x.contractor) === normName(cname)));
+  const cand = { name: (eqName(r) || r.type || '').trim(), code: r.code || '' };
+  const m = pool.find(x => sameEquip(x, cand));
+  if (m) return { work: m.work, wait: m.wait, waitND: m.wait_nd ?? m.waitND };
+  if (fr) return fr;
   return { work: 0, wait: 0 };
 }
+const noDrvOf = (r) => !!r.noDriver || /بدون\s*سائق/.test(String(r.note || ''));
 const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
 const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const normName = (s) => normDig(s).replace(/\s+/g, ' ').trim().toLowerCase();
@@ -433,19 +440,20 @@ function rowHours(r) {
   const h = mins / 60 - num(r.stop) - num(r.wait) - num(r.discH);
   return Math.max(0, Math.round(h * 100) / 100);
 }
-function rowCalc(r) {
+function rowCalc(r, cname) {
   const timed = parseTime(r.start) != null && parseTime(r.end) != null;
   const work = timed ? rowHours(r) : (r.work !== '' && r.work != null ? num(r.work) : 0);
   const wait = num(r.wait);
-  const rate = rateOfRow(r);
-  const waitRate = r.noDriver ? (num(rate.waitND) || num(rate.wait) || num(rate.work) / 2) : (num(rate.wait) || num(rate.work) / 2);
+  const rate = rateOfRow(r, cname);
+  const waitRate = noDrvOf(r) ? (num(rate.waitND) || num(rate.wait) || num(rate.work) / 2) : (num(rate.wait) || num(rate.work) / 2);
   const money = work * num(rate.work) + wait * waitRate - num(r.discCash);
-  return { work, wait, discH: num(r.discH), discCash: num(r.discCash), rate, money };
+  const dispRate = work > 0 || wait <= 0 ? num(rate.work) : waitRate;
+  return { work, wait, discH: num(r.discH), discCash: num(r.discCash), rate, waitRate, dispRate, money };
 }
 function totalsOf(rep) {
-  const rows = (rep.contractors || []).flatMap(c => c.rows || []);
-  return rows.reduce((a, r) => {
-    const c = rowCalc(r);
+  const rows = (rep.contractors || []).flatMap(cc => (cc.rows || []).map(r => [cc.name, r]));
+  return rows.reduce((a, [cn, r]) => {
+    const c = rowCalc(r, cn);
     a.work += c.work; a.wait += c.wait; a.discH += c.discH; a.discCash += c.discCash; a.money += c.money;
     return a;
   }, { work: 0, wait: 0, discH: 0, discCash: 0, money: 0 });
@@ -993,9 +1001,9 @@ function toCSV(list) {
   head.push('ملاحظة المعدة', 'ملاحظات عامة', 'الموظف', 'التليفون', 'الحالة');
   const rows = [head];
   list.forEach(r => (r.contractors || []).forEach(c => (c.rows || []).forEach(x => {
-    const cc = rowCalc(x);
+    const cc = rowCalc(x, c.name);
     const line = [r.seq, r.date, shiftLabel(r), r.place || '', r.client || '', r.cargo || '', c.name || '', eqName(x), x.code || '', x.start || '', x.end || '', num(x.stop), cc.work, cc.wait, num(x.discH), num(x.discCash)];
-    if (money) line.push(cc.rate.work, Math.round(cc.money));
+    if (money) line.push(cc.dispRate, Math.round(cc.money));
     line.push(x.note || '', (r.notes || '').replace(/\n/g, ' '), r.employee?.name || '', r.employee?.phone || '', r.status === 'confirmed' ? 'معتمد' : r.status === 'canceled' ? 'ملغي' : r.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد');
     rows.push(line);
   })));
@@ -1021,11 +1029,13 @@ function openReport(id) {
   const r = S.reports.find(x => x.id === id);
   if (!r) return;
   const t = seesMoney() ? totalsOf(r) : (r.totals || totalsOf(r));
+  const moneyCols = seesMoney();
+  const tdS = 'border:1px solid #e2e8f0;padding:4px;text-align:center';
   const rowsHTML = (r.contractors || []).map(c => `
     <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
       <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px">
-        <tr style="background:#f1f5f9"><th style="border:1px solid #e2e8f0;padding:4px">المعدة</th><th style="border:1px solid #e2e8f0;padding:4px">الكود</th><th style="border:1px solid #e2e8f0;padding:4px">عمل</th><th style="border:1px solid #e2e8f0;padding:4px">انتظار</th><th style="border:1px solid #e2e8f0;padding:4px">خصم</th><th style="border:1px solid #e2e8f0;padding:4px">توقف</th><th style="border:1px solid #e2e8f0;padding:4px">ملاحظات</th></tr>
-        ${(c.rows || []).map(x => `<tr><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${esc(eqName(x))}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${esc(x.code)}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${fmt(rowCalc(x).work)}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${fmt(num(x.wait))}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${fmt(num(x.discH))}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${fmt(num(x.stop))}</td><td style="border:1px solid #e2e8f0;padding:4px;text-align:center">${esc(x.note || '')}</td></tr>`).join('')}
+        <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">الكود</th><th style="${tdS}">عمل</th><th style="${tdS}">انتظار</th><th style="${tdS}">خصم</th><th style="${tdS}">توقف</th>${moneyCols ? `<th style="${tdS}">سعر الساعة</th><th style="${tdS}">المستحق</th>` : ''}<th style="${tdS}">ملاحظات</th></tr>
+        ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
       </table>
     </div>`).join('');
   const money = seesMoney() ? `<p><b>المستحق: ${fmt(t.money)} جنيه</b></p>` : '';
@@ -1081,7 +1091,7 @@ function sheetHTML(rep, copy) {
   const equipCount = (rep.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
   const cols = money
     ? ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'سعر الساعة', 'المستحق', 'ملاحظات']
-    : ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'ملاحظات'];
+    : ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'توقفات', 'ملاحظات'];
   let i = 0;
   const maySpill = equipCount > 12;
   const body = (rep.contractors || []).map((c) => `
@@ -1091,11 +1101,12 @@ function sheetHTML(rep, copy) {
       <tbody>
       ${(c.rows || []).map(r => {
         i++;
-        const cc = rowCalc(r);
+        const cc = rowCalc(r, c.name);
         const cells = [`${i}`, esc(eqName(r)), esc(r.code), esc(r.start || '—'), esc(r.end || '—'),
-          fmt(cc.wait), fmt(cc.work), fmt(cc.discH), fmt(num(r.discCash)), fmt(num(r.stop))];
-        if (money) cells.push(fmt(cc.rate.work), fmt(Math.round(cc.money)));
-        cells.push((r.noDriver ? '[انتظار بدون سائق] ' : '') + esc(r.note || ''));
+          fmt(cc.wait), fmt(cc.work), fmt(cc.discH)];
+        if (money) cells.push(fmt(num(r.discCash)), fmt(num(r.stop)), fmt(cc.dispRate), fmt(Math.round(cc.money)));
+        else cells.push(fmt(num(r.stop)));
+        cells.push((noDrvOf(r) ? '[انتظار بدون سائق] ' : '') + esc(r.note || ''));
         return `<tr>${cells.map(v => `<td>${v}</td>`).join('')}</tr>`;
       }).join('')}
       </tbody>
@@ -1137,6 +1148,7 @@ function sheetHTML(rep, copy) {
   </section>`;
 }
 function printReport(rep) {
+  S.printing = true;
   const copies = seesMoney() ? ['ops', 'accounting'] : ['ops'];
   view.innerHTML = `
     <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between">
@@ -1148,7 +1160,7 @@ function printReport(rep) {
     </div>
     ${copies.map(c => sheetHTML(rep, c)).join('')}`;
   $('#doPrint').onclick = () => window.print();
-  $('#backList').onclick = () => { S.tab = S.role === 'employee' ? 'mine' : 'list'; renderChrome(); render(); };
+  $('#backList').onclick = () => { S.printing = false; S.tab = S.role === 'employee' ? 'mine' : 'list'; renderChrome(); render(); };
 }
 
 /* ================= prices ================= */
@@ -1524,7 +1536,7 @@ function statementsFor(month) {
     const st = by.get(name);
     if (r.status !== 'confirmed') st.unconfirmed++;
     for (const x of (c.rows || [])) {
-      const cc = rowCalc(x);
+      const cc = rowCalc(x, c.name);
       if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
       const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
       st.rows.push(row); st.work += row.work; st.wait += row.wait; st.discH += row.discH; st.gross += row.gross; st.discCash += row.discCash; st.net += row.net;
@@ -2093,7 +2105,7 @@ function render() {
 $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('.tab');
   if (!b || b.hidden) return;
-  S.tab = b.dataset.tab;
+  S.printing = false; S.tab = b.dataset.tab;
   S.stockRep = '';
   if (S.tab === 'equip') S.eqView = null;
   render();
