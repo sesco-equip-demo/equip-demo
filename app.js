@@ -263,7 +263,7 @@ const api = {
     const all = JSON.parse(localStorage.getItem('eq_equipment') || '[]');
     const clean = { contractor: String(it.contractor || '').trim(), name: String(it.name || '').trim(), type: String(it.type || '').trim(), code: String(it.code || '').trim(), work: num(it.work), wait: num(it.wait) };
     if (!clean.contractor || !clean.name) throw new Error('اكتب اسم المقاول واسم المعدة');
-    if (all.some(e => e.contractor === clean.contractor && e.name === clean.name && e.id !== it.id)) throw new Error('المعدة دي موجودة عند نفس المقاول');
+    if (all.some(e => normName(e.contractor) === normName(clean.contractor) && sameEquip(e, clean) && e.id !== it.id)) throw new Error('المعدة دي موجودة عند نفس المقاول');
     if (it.id) { const k = all.findIndex(e => e.id === it.id); if (k >= 0) all[k] = { ...all[k], ...clean }; }
     else all.push({ id: 'e' + Math.random().toString(36).slice(2, 10), ...clean });
     localStorage.setItem('eq_equipment', JSON.stringify(all)); this._emitLocal();
@@ -389,9 +389,13 @@ function rateOfRow(r, cname) {
 const noDrvOf = (r) => !!r.noDriver || /بدون\s*سائق/.test(String(r.note || ''));
 const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
 const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
-const normName = (s) => normDig(s).replace(/\s+/g, ' ').trim().toLowerCase();
+const normName = (s) => normDig(s).replace(/\s+/g, '').toLowerCase();
 const nzCode = (c) => { const d = normDig(String(c ?? '').trim()); return d && d !== '0' ? d : ''; };
-const sameEquip = (a, b) => normName(a.name) === normName(b.name) || (!!nzCode(a.code) && !!nzCode(b.code) && nzCode(a.code) === nzCode(b.code));
+const sameEquip = (a, b) => {
+  const ac = nzCode(a.code), bc = nzCode(b.code);
+  if (ac && bc) return ac === bc;
+  return normName(a.name) === normName(b.name);
+};
 function reportDerived() {
   const m = new Map();
   for (const r of (S.reports || [])) {
@@ -1216,7 +1220,7 @@ function renderContractorEquip(name) {
         <div class="field"><label>الكود</label><input id="eqK" placeholder="اختياري"></div>
         <div class="field"><label>سعر ساعة العمل</label><input id="eqW" inputmode="decimal"></div>
         <div class="field"><label>سعر ساعة الانتظار</label><input id="eqWt" inputmode="decimal" placeholder="نص السعر"></div>
-        <div class="field" style="grid-column:1/-1"><label>سعر ساعة الانتظار بدون سائق</label><input id="eqWnd" inputmode="decimal"></div>
+        <div class="field" style="grid-column:1/-1"><label>سعر الانتظار بدون سائق (مبلغ مقطوع للوردية)</label><input id="eqWnd" inputmode="decimal"></div>
       </div>
       <button class="btn gold" id="eqAdd" style="width:100%;margin-top:10px">إضافة المعدة</button>
     </div>
@@ -1228,7 +1232,7 @@ function renderContractorEquip(name) {
           <div class="field"><label>الكود</label><input value="${esc(x.code || '')}" disabled></div>
           <div class="field"><label>سعر العمل / ساعة</label><input data-dwork="${xi}" inputmode="decimal"></div>
           <div class="field"><label>سعر الانتظار / ساعة</label><input data-dwait="${xi}" inputmode="decimal" placeholder="نص السعر"></div>
-          <div class="field" style="grid-column:1/-1"><label>سعر الانتظار بدون سائق</label><input data-dwnd="${xi}" inputmode="decimal"></div>
+          <div class="field" style="grid-column:1/-1"><label>سعر الانتظار بدون سائق (مبلغ مقطوع للوردية)</label><input data-dwnd="${xi}" inputmode="decimal"></div>
         </div>
         <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small gold" data-dsave="${xi}">حفظ السعر</button></div></div>`).join('') : ''}
       ${list.length ? list.map(e => `<div class="eq eqrow" data-eid="${esc(e.id)}" style="background:#fff">
@@ -1237,7 +1241,7 @@ function renderContractorEquip(name) {
           <div class="field"><label>الكود</label><input data-f="code" value="${esc(e.code || '')}"></div>
           <div class="field"><label>سعر العمل / ساعة</label><input data-f="work" inputmode="decimal" value="${e.work ?? ''}"></div>
           <div class="field"><label>سعر الانتظار / ساعة</label><input data-f="wait" inputmode="decimal" value="${e.wait ?? ''}"></div>
-          <div class="field"><label>سعر الانتظار بدون سائق</label><input data-f="waitND" inputmode="decimal" value="${e.wait_nd ?? ''}"></div>
+          <div class="field"><label>سعر الانتظار بدون سائق (مبلغ مقطوع للوردية)</label><input data-f="waitND" inputmode="decimal" value="${e.wait_nd ?? ''}"></div>
         </div>
         <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small gold" data-eqsave="${esc(e.id)}">حفظ</button><button class="btn small danger" data-eqdel="${esc(e.id)}">حذف</button></div></div>`).join('') : '<div class="empty">لسه مفيش معدات للمقاول ده. ضيف أول معدة من فوق.</div>'}
       <button class="btn danger small" id="ctDel" style="width:100%;margin-top:6px">حذف المقاول ومعداته</button>
