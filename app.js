@@ -1061,7 +1061,7 @@ function sheetHTML(rep, copy) {
         <div style="font-size:9.5pt">${esc(rep.place || '')}${rep.client ? ' — ' + esc(rep.client) : ''}</div>
       </div>
       <div class="meta">
-        <div><b>رقم التقرير:</b> ${rep.seq}</div>
+        <div class="seqbig">رقم التقرير: <b>${rep.seq}</b></div>
         <div><b>التاريخ:</b> ${fmtDate(rep.date)}</div>
         <div><b>الوردية:</b> ${shiftLabel(rep)}</div>
       </div>
