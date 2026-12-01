@@ -413,7 +413,7 @@ async function api(req, res, url) {
         const body = JSON.parse(row.body);
         if (act === 'return') {
           if (row.status === 'dup_returned') continue;
-          body.dupRet = { by: ses.username, at: now };
+          body.dupRet = { by: ses.username, at: now, g: ids.slice().sort().join('|') };
           upd(row, 'dup_returned', body); audit(ses.username, 'report.dup_return', row.seq); n++;
         } else {
           body.del = { by: ses.username, at: now, reason: 'duplicate' };
