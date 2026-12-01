@@ -310,3 +310,7 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
   .sheet th,.sheet td{padding:6px 2px !important}
   .sheet td{height:34px !important}
 }
+
+.sheet .hdr .meta .seqbig{display:inline-block;border:2px solid #000;border-radius:6px;padding:3px 12px;margin-bottom:4px;font-size:15pt;font-weight:700;line-height:1.3}
+.sheet .hdr .meta .seqbig b{font-size:20pt}
+@media screen and (max-width:780px){.sheet .hdr .meta .seqbig{font-size:12pt}.sheet .hdr .meta .seqbig b{font-size:15pt}}
