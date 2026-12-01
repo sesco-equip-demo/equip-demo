@@ -136,7 +136,24 @@ function throttled(key) { const a = (fails.get(key) || []).filter(t => Date.now(
 
 /* ---------- تحديث لحظي (SSE) ---------- */
 const clients = new Set();
-const pushEvent = (type) => { for (const c of clients) c.write(`data: ${type}\n\n`); };
+const BK_DIR = path.join(DATA_DIR, 'backups');
+function dumpAll() {
+  const reports = db.prepare('SELECT * FROM reports ORDER BY seq').all().map(x => reportOut(x));
+  const prices = {}; for (const r of db.prepare('SELECT * FROM prices').all()) prices[r.type] = JSON.parse(r.body);
+  return { exportedAt: new Date().toISOString(), counter: parseInt(db.prepare("SELECT v FROM meta WHERE k='counter'").get()?.v || '0', 10), reports, prices,
+    equipment: db.prepare('SELECT * FROM equipment').all(), contractors: db.prepare('SELECT name FROM contractors').all().map(x => x.name),
+    closings: db.prepare('SELECT * FROM closings').all(), closed_months: db.prepare('SELECT * FROM closed_months').all(),
+    closed_weeks: db.prepare('SELECT * FROM closed_weeks').all(), reopened_weeks: db.prepare('SELECT * FROM reopened_weeks').all() };
+}
+function autoBackup() {
+  try {
+    fs.mkdirSync(BK_DIR, { recursive: true });
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+    const f = path.join(BK_DIR, day + '.json');
+    if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(dumpAll()));
+  } catch (e) { /* ignore */ }
+}
+const pushEvent = (type) => { autoBackup(); for (const c of clients) c.write(`data: ${type}\n\n`); };
 
 const closedSet = () => new Set(db.prepare('SELECT month FROM closed_months').all().map(x => x.month));
 const closedWeeksList = () => db.prepare('SELECT * FROM closed_weeks ORDER BY start DESC').all();
@@ -653,6 +670,17 @@ async function api(req, res, url) {
       return json(res, 200, { dbBytes: size, reports: db.prepare('SELECT COUNT(*) c FROM reports').get().c, uptimeSec: Math.round(process.uptime()),
         rssMB: Math.round(process.memoryUsage().rss / 1048576), totalMemMB: Math.round(os.totalmem() / 1048576), freeMemMB: Math.round(os.freemem() / 1048576),
         load: os.loadavg(), diskFreeMB: disk ? Math.round(disk.bavail * disk.bsize / 1048576) : null, diskTotalMB: disk ? Math.round(disk.blocks * disk.bsize / 1048576) : null, node: process.version });
+    }
+    if (p === '/api/backups' && m === 'GET') {
+      try { return json(res, 200, fs.readdirSync(BK_DIR).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort().reverse()); } catch (e) { return json(res, 200, []); }
+    }
+    if (p === '/api/backup-file' && m === 'GET') {
+      const day = new URL(req.url, 'http://x').searchParams.get('day') || '';
+      const f = path.join(BK_DIR, String(day).replace(/[^\d-]/g, '') + '.json');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !fs.existsSync(f)) return json(res, 404, { error: 'مش موجود' });
+      audit(ses.username, 'backup.daily', day);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="backup-${day}.json"` });
+      return fs.createReadStream(f).pipe(res);
     }
     if (p === '/api/backup' && m === 'GET') {
       const reports = db.prepare('SELECT * FROM reports ORDER BY seq').all().map(reportOut);
