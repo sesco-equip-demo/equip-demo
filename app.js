@@ -160,6 +160,9 @@ const api = {
     this.userDel = async (u) => call('DELETE', '/api/users/' + encodeURIComponent(u));
     this.closeMonth = async (m) => { await call('POST', '/api/close-month', { month: m }); await this.refresh(); };
     this.archived = async () => call('GET', '/api/archived');
+    this.weekly = async () => call('GET', '/api/weekly');
+    this.closeWeek = async (s, e) => { await call('POST', '/api/close-week', { start: s, end: e }); S.weeks = null; await this.refresh(); };
+    this.reopenWeek = async (wk) => { await call('POST', '/api/reopen-week', { wk }); S.weeks = null; await this.refresh(); };
     this.allReports = async () => call('GET', '/api/reports?all=1');
     this.reopenMonth = async (m) => { await call('POST', '/api/reopen-month', { month: m }); await this.refresh(); };
     this.purgeMonth = async (m, word) => { const r = await call('POST', '/api/purge-month', { month: m, confirm: word }); await this.refresh(); return r.deleted; };
@@ -175,6 +178,7 @@ const api = {
         const list = await call('GET', '/api/reports');
         const prev = S.reports.length;
         S.reports = list;
+        if (S.tab === 'weekly' || S.tab === 'close') S.weeks = null;
         S.prices = await call('GET', '/api/prices');
         try { S.equipment = await call('GET', '/api/equipment'); S.contractors = await call('GET', '/api/contractors'); } catch (e) { /* ignore */ }
         api.online = true; paintConn();
@@ -872,8 +876,33 @@ function confirmBox(msg) {
 const monthOf = (r) => String((r && r.date) || '').slice(0, 7);
 function closedList() { try { return JSON.parse(localStorage.getItem('eq_closed') || '[]'); } catch (e) { return []; } }
 function isArchived(r) { return api.mode === 'server' ? !!r.archived : closedList().includes(monthOf(r)); }
+
+/* ================= التقفيل الأسبوعي: أدوات ================= */
+const isoD = (d) => { const p = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+/* الأسبوع من السبت للجمعة */
+const weekOfDate = (dateISO) => {
+  const d = new Date(String(dateISO || '') + 'T00:00:00'); if (isNaN(d)) return null;
+  const off = (d.getDay() + 1) % 7; d.setDate(d.getDate() - off);
+  const e = new Date(d); e.setDate(e.getDate() + 6);
+  return { start: isoD(d), end: isoD(e) };
+};
+const inRange = (r, from, to) => (!from || (r.date || '') >= from) && (!to || (r.date || '') <= to);
+const ctName = (c) => ((c && c.name) || '').trim() || 'بدون اسم';
+const onlyCt = (reps, name) => reps.map(r => ({ ...r, contractors: (r.contractors || []).filter(c => ctName(c) === name) })).filter(r => r.contractors.length);
+const monthEnd = (m) => { const [y, mm] = String(m).split('-').map(Number); return isoD(new Date(y, mm, 0)); };
+const periodLabel = (from, to) => from && to ? `من ${fmtDate(from)} لـ ${fmtDate(to)}` : from ? `من ${fmtDate(from)}` : to ? `لـ ${fmtDate(to)}` : 'كل الفترات';
+async function ensureWeeks() {
+  if (api.mode !== 'server') { S.weeks = S.weeks || []; return; }
+  try { S.weeks = (await api.weekly()).weeks || []; } catch (e) { S.weeks = []; }
+}
+const weekClosedInfo = (end) => (S.weeks || []).find(w => w.end === end);
+const ctNamesAll = () => {
+  const s = new Set((S.contractors || []).map(c => String(c.name || c || '').trim()).filter(Boolean));
+  (S.reports || []).forEach(r => (r.contractors || []).forEach(c => s.add(ctName(c))));
+  return Array.from(s).sort((a, b) => a.localeCompare(b, 'ar'));
+};
 function visibleReports() {
-  const all = (S.reports || []).filter(r => S.role === 'employee' || !isArchived(r));
+  const all = (S.reports || []).filter(r => (S.role === 'employee' || !isArchived(r)) && !r.weekClosed);
   if (S.role === 'employee') return all.filter(r => S.srv ? r.createdBy === S.srv.username : (r.employee?.name || '') === S.me.name);
   if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => c.name === S.me.contractor));
   return all;
@@ -916,6 +945,7 @@ function approveAllFlow() {
   };
 }
 function renderList() {
+  if (S.lsCt && seesMoney()) return renderCtListPage();
   let list = visibleReports();
   const everySeq = new Set((S.reports || []).map(r => r.seq));
   const maxSeq = (S.reports || []).reduce((m, r) => Math.max(m, r.seq || 0), 0);
@@ -945,6 +975,7 @@ function renderList() {
       <p class="hint" style="margin:2px 0 0">${S.role === 'ops' ? `بانتظار اعتمادك: <b style="color:#b8860b">${pend}</b> · بتتحدث لحظيًا` : 'بتتحدث لحظيًا على كل الأجهزة'}</p></div>
       <div style="display:flex;gap:6px">
         ${(S.role === 'ops' || S.role === 'admin') ? '<button class="btn small" id="apAll">اعتماد جميع التقارير</button>' : ''}
+        ${seesMoney() ? '<button class="btn small" id="lsXlsAll">إكسل كل المقاولين</button>' : ''}
         <button class="btn ghost small" id="exportBtn">تصدير</button>
         <button class="btn ghost small" id="refresh">تحديث</button>
       </div>
@@ -952,11 +983,14 @@ function renderList() {
     ${S.role !== 'employee' ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>بحث برقم التسلسل</label><input id="seqQ" inputmode="numeric" value="${esc(S.seqQ || '')}" placeholder="اكتب رقم التقرير، مثال: 10"></div>
       <div class="hint" style="margin:8px 0 0">${gaps.length ? `أرقام ناقصة بين ${fmtSeq(1)} و${fmtSeq(maxSeq)}: <b style="color:#b42318">${gaps.map(fmtSeq).join('، ')}</b> (ممكن تكون مسودة لسه ما اتبعتتش)` : `مفيش أرقام ناقصة (من ${fmtSeq(1)} لـ ${fmtSeq(maxSeq)})`}</div></div>` : ''}
     ${chips}
+    ${seesMoney() && ctNamesAll().length ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>كشف مقاول</label><select id="lsCtSel"><option value="">اختر مقاول عشان تشوف تقاريره وتطبع أو تصدّر كشفه لأي فترة…</option>${ctNamesAll().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div></div>` : ''}
     ${list.length ? ((S.role === 'ops' || S.role === 'admin') && list.some(r => r.resubmitted && r.status === 'submitted') ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${list.filter(r => r.resubmitted && r.status === 'submitted').length}</span><div class="hint" style="margin:2px 0 0">تقارير اترفضت وعدّلها الموظف وبعتها تاني.</div></div>${list.filter(r => r.resubmitted && r.status === 'submitted').map(r => reportCard(r)).join('')}<div class="card" style="padding:10px"><b>باقي التقارير</b></div>${list.filter(r => !(r.resubmitted && r.status === 'submitted')).map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش غيرها.</div></div>'}` : list.map(r => reportCard(r)).join('')) : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
   $$('[data-place]').forEach(b => b.onclick = () => { S.placeFilter = b.dataset.place; renderList(); });
   if ($('#seqQ')) $('#seqQ').oninput = (e) => { S.seqQ = e.target.value; const pos = e.target.selectionStart; renderList(); const el = $('#seqQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  if ($('#lsXlsAll')) $('#lsXlsAll').onclick = () => { const pool = list.filter(r => r.status !== 'canceled' && r.status !== 'rejected'); if (!pool.length) return toast('مفيش تقارير'); exportContractorsXlsx(pool, 'التقارير النشطة', 'contractors-active.xlsx'); toast('نزل إكسل كل المقاولين'); };
+  if ($('#lsCtSel')) $('#lsCtSel').onchange = (e) => { if (e.target.value) { S.lsCt = e.target.value; render(); window.scrollTo(0, 0); } };
   if ($('#apAll')) $('#apAll').onclick = approveAllFlow;
   $('#refresh').onclick = () => { api.mode === 'local' ? api._emitLocal() : renderList(); toast('اتحدث'); };
   $('#exportBtn').onclick = () => exportModal(list);
@@ -1855,11 +1889,12 @@ function renderServerLogin(needSetup, user) {
 /* ================= monthly close + contractor statements ================= */
 const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const monthLabel = (m) => { const [y, mo] = String(m).split('-'); return `${MONTHS_AR[(parseInt(mo, 10) || 1) - 1]} ${y}`; };
-function statementsFor(month) {
-  const reps = (S.reports || []).filter(r => monthOf(r) === month && r.status !== 'canceled' && r.status !== 'rejected');
+function statementsFor(month) { return statementsIn((S.reports || []).filter(r => monthOf(r) === month)); }
+function statementsIn(reps) {
+  reps = (reps || []).filter(r => r.status !== 'canceled' && r.status !== 'rejected');
   const by = new Map();
   for (const r of reps) for (const c of (r.contractors || [])) {
-    const name = c.name || '—';
+    const name = ctName(c);
     if (!by.has(name)) by.set(name, { name, rows: [], work: 0, wait: 0, discH: 0, gross: 0, discCash: 0, net: 0, unconfirmed: 0 });
     const st = by.get(name);
     if (r.status !== 'confirmed') st.unconfirmed++;
@@ -1874,11 +1909,11 @@ function statementsFor(month) {
   list.forEach(st => st.rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.seq - b.seq));
   return list.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
-function statementSheet(st, month) {
+function statementSheet(st, label) {
   return `<section class="sheet">
     ${printBrand()}
     <div class="hdr"><div><h2>كشف حساب مقاول</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
-      <div class="meta"><div><b>الشهر:</b> ${monthLabel(month)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div></div></div>
+      <div class="meta"><div><b>الفترة:</b> ${esc(label)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div></div></div>
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
     <table><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
@@ -1898,19 +1933,29 @@ function statementsCSV(list, month) {
   return '\ufeff' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
 }
 function renderStatements(month, only) {
-  const list = statementsFor(month).filter(st => !only || st.name === only);
+  const mFirst = month + '-01', mLast = monthEnd(month);
+  const from = S.stmFrom || mFirst, to = S.stmTo || mLast;
+  const label = (from === mFirst && to === mLast) ? monthLabel(month) : periodLabel(from, to);
+  const pool = (S.reports || []).filter(r => inRange(r, from, to) && r.status !== 'canceled' && r.status !== 'rejected');
+  const list = statementsIn(pool).filter(st => !only || st.name === only);
   view.innerHTML = `
-    <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between">
-      <div><b>كشوف المقاولين — ${monthLabel(month)}</b><div class="hint">مقاس A4 · كشف لكل مقاول (${list.length})</div></div>
+    <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <div><b>كشوف المقاولين — ${esc(label)}</b><div class="hint">مقاس A4 · كشف لكل مقاول (${list.length})</div></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn small gold" id="stPrint">طباعة</button>
-        <button class="btn small" id="stCsv">إكسيل</button>
+        <button class="btn small" id="stXls">${only ? 'إكسل المقاول' : 'إكسل كل المقاولين'}</button>
         <button class="btn small ghost" id="stBack">رجوع</button>
       </div>
     </div>
-    ${list.length ? list.map(st => statementSheet(st, month)).join('') : '<div class="card"><div class="empty">مفيش تقارير في الشهر ده.</div></div>'}`;
+    <div class="card noprint" style="padding:10px"><div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">
+      <div class="field" style="margin:0"><label>من</label><input type="date" id="stFrom" value="${from}"></div>
+      <div class="field" style="margin:0"><label>إلى</label><input type="date" id="stTo" value="${to}"></div></div>
+      <button class="btn small ghost" id="stGo" style="margin-top:8px">تطبيق الفترة</button>
+      <div class="hint" style="margin:6px 0 0">غيّر الفترة عشان تطلّع كشف لأي مدة، مش بس الشهر.</div></div>
+    ${list.length ? list.map(st => statementSheet(st, label)).join('') : '<div class="card"><div class="empty">مفيش تقارير في الفترة دي.</div></div>'}`;
   $('#stPrint').onclick = () => { const t = document.title; document.title = `contractor-statements-${month}`; window.print(); document.title = t; };
-  $('#stCsv').onclick = () => { download(`contractor-statements-${month}.csv`, statementsCSV(list, month), 'text/csv;charset=utf-8'); toast('نزل ملف الإكسيل'); };
+  $('#stXls').onclick = () => { const pool2 = only ? onlyCt(pool, only) : pool; if (!pool2.length) return toast('مفيش تقارير في الفترة دي'); exportContractorsXlsx(pool2, label, `contractors-${only || 'all'}-${from}-${to}.xlsx`); toast('نزل ملف الإكسل'); };
+  $('#stGo').onclick = () => { S.stmFrom = $('#stFrom').value; S.stmTo = $('#stTo').value; renderStatements(month, only); };
   $('#stBack').onclick = () => { S.tab = 'close'; render(); };
 }
 function renderDayClose() {
@@ -2119,7 +2164,7 @@ async function renderArchived() {
         const inf = info(m);
         return `<div class="rep" data-amonth="${m}"><div class="seq">${list.length}</div><div class="body"><div class="t">${monthLabel(m)}</div><div class="m">${list.length} تقرير${inf.closed_at ? ' · اتقفل ' + fmtDate(String(inf.closed_at).slice(0, 10)) : ''}${inf.closed_by ? ' · بواسطة ' + esc(inf.closed_by) : ''}</div></div><span style="color:var(--muted)">‹</span></div>`;
       }).join('') : '<div class="card"><div class="empty">مفيش شهور مؤرشفة لسه. لما تقفل شهر من «الإقفال الشهري» هيظهر هنا.</div></div>'}`;
-    $$('[data-amonth]').forEach(n => n.onclick = () => { S.archMonth = n.dataset.amonth; render(); window.scrollTo(0, 0); });
+    $$('[data-amonth]').forEach(n => n.onclick = () => { S.archMonth = n.dataset.amonth; S.archFrom = ''; S.archTo = ''; render(); window.scrollTo(0, 0); });
     return;
   }
   const m = selM;
@@ -2149,31 +2194,37 @@ async function renderArchived() {
       exportContractorsXlsx(list, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`);
       toast('نزل ملف إكسل مقاولين ' + monthLabel(m));
     };
-    $$('[data-acts]').forEach(n => n.onclick = () => { S.archCt = S.archCt || {}; S.archCt[m] = n.dataset.acts; render(); window.scrollTo(0, 0); });
+    $$('[data-acts]').forEach(n => n.onclick = () => { S.archCt = S.archCt || {}; S.archCt[m] = n.dataset.acts; S.archFrom = ''; S.archTo = ''; render(); window.scrollTo(0, 0); });
   } else {
     // شاشة تقارير مقاول (أو الكل)
     const isAll = sel === 'ALL';
-    const shown = isAll ? list : list.filter(r => (r.contractors || []).some(c => ((c.name || '').trim() || 'بدون اسم') === sel));
+    const base = isAll ? list : list.filter(r => (r.contractors || []).some(c => ctName(c) === sel));
+    const mFirst = m + '-01', mLast = monthEnd(m);
+    const from = S.archFrom || mFirst, to = S.archTo || mLast;
+    const shown = base.filter(r => inRange(r, from, to));
+    const label = (from === mFirst && to === mLast) ? monthLabel(m) : periodLabel(from, to);
     view.innerHTML = `
       <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <button class="btn ghost small" id="archBack2">→ ${monthLabel(m)}</button>
         <div style="flex:1;min-width:140px"><b style="font-size:16px">${isAll ? 'كل المقاولين' : esc(sel)}</b>
-          <div class="hint">${monthLabel(m)} · ${shown.length} تقرير</div></div>
-        <button class="btn small" id="archXlsCt">إكسل ${isAll ? 'كل المقاولين' : 'المقاول'}</button>
+          <div class="hint">${label} · ${shown.length} تقرير</div></div>
+        <button class="btn small" id="archXlsCt">${isAll ? 'إكسل كل المقاولين' : 'إكسل المقاول'}</button>
+        ${isAll ? '' : '<button class="btn small gold" id="archPrint">طباعة كشف</button>'}
       </div>
+      <div class="card" style="padding:10px"><div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">
+        <div class="field" style="margin:0"><label>من</label><input type="date" id="archFrom" value="${from}"></div>
+        <div class="field" style="margin:0"><label>إلى</label><input type="date" id="archTo" value="${to}"></div></div>
+        <button class="btn small ghost" id="archGo" style="margin-top:8px">تطبيق الفترة</button></div>
       ${shown.length ? shown.map(repRow).join('') : '<div class="card"><div class="empty">مفيش تقارير هنا.</div></div>'}`;
-    $('#archBack2').onclick = () => { S.archCt[m] = null; render(); window.scrollTo(0, 0); };
+    $('#archBack2').onclick = () => { S.archCt[m] = null; S.archFrom = ''; S.archTo = ''; render(); window.scrollTo(0, 0); };
+    $('#archGo').onclick = () => { S.archFrom = $('#archFrom').value; S.archTo = $('#archTo').value; render(); };
     $('#archXlsCt').onclick = () => {
-      if (isAll) {
-        exportContractorsXlsx(list, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`);
-        toast('نزل ملف إكسل مقاولين ' + monthLabel(m));
-      } else {
-        const one = list.map(r => ({ ...r, contractors: (r.contractors || []).filter(c => ((c.name || '').trim() || 'بدون اسم') === sel) }))
-          .filter(r => r.contractors.length);
-        exportContractorsXlsx(one, monthLabel(m), `contractor-${sel}-${m}.xlsx`);
-        toast('نزل ملف إكسل ' + sel + ' · ' + monthLabel(m));
-      }
+      const pool = isAll ? shown : onlyCt(shown, sel);
+      if (!pool.length) return toast('مفيش تقارير في الفترة دي');
+      exportContractorsXlsx(pool, isAll ? 'شهر ' + monthLabel(m) : `${sel} · ${label}`, isAll ? `contractors-${m}.xlsx` : `contractor-${sel}-${from}-${to}.xlsx`);
+      toast('نزل ملف الإكسل');
     };
+    if ($('#archPrint')) $('#archPrint').onclick = () => { const one = onlyCt(shown, sel); if (!one.length) return toast('مفيش تقارير في الفترة دي'); printSheets(one, `${sel} · ${label}`); };
     $$('[data-arch]').forEach(n => n.onclick = () => openReport(n.dataset.arch));
   }
   $$('[data-rest]').forEach(n => n.onclick = () => {
@@ -2202,7 +2253,7 @@ function renderClose() {
   const shownSts = sts.filter(st => !stmQ || st.name.toLowerCase().includes(stmQ));
   view.innerHTML = `
     <div class="card">
-      <h2><span class="n">ش</span> الإقفال الشهري</h2>
+      <h2><span class="n">ش</span> التقفيل الشهري</h2>
       <div class="field" style="margin-bottom:10px"><label>الشهر</label>
         <select id="clMonth">${months.map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${monthLabel(x)}${all.some(r => monthOf(r) === x && isArchived(r)) ? ' (مقفول)' : ''}</option>`).join('')}</select></div>
       <div class="grid">
@@ -2213,6 +2264,16 @@ function renderClose() {
       </div>
       ${unconf && !closed ? '<p class="hint" style="margin-top:8px">فيه تقارير لسه متعتمدتش. الأفضل تتراجع قبل الإقفال، لكن الإقفال مش هيمنعك.</p>' : ''}
     </div>
+    ${(() => {
+      if (S.weeks == null) { ensureWeeks().then(() => { if (S.tab === 'close') render(); }); return ''; }
+      const wkMap = new Map();
+      for (const r of live) { const w = weekOfDate(r.date); if (!w) continue; if (!wkMap.has(w.start)) wkMap.set(w.start, { ...w, n: 0 }); wkMap.get(w.start).n++; }
+      const wks = Array.from(wkMap.values()).sort((a, b) => a.start.localeCompare(b.start));
+      if (!wks.length) return '';
+      return `<div class="card"><h2><span class="n">أ</span> أسابيع الشهر</h2>
+        ${wks.map(w => { const cl = weekClosedInfo(w.end); return `<div class="rep"><div class="seq">${w.n}</div><div class="body"><div class="t">من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${cl ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.n} تقرير</div></div></div>`; }).join('')}
+        <p class="hint" style="margin:6px 0 0">قفّل الأسابيع من تبويب «التقفيل الأسبوعي». إقفال الشهر بيأرشف كل أسابيعه.</p></div>`;
+    })()}
     <div class="card">
       <h2><span class="n">١</span> كشوف المقاولين</h2>
       ${sts.length > 1 ? `<div class="field" style="margin-bottom:8px"><input id="stmQ" value="${esc(S.stmQuery || '')}" placeholder="فلتر باسم المقاول…"></div>` : ''}
@@ -2221,7 +2282,7 @@ function renderClose() {
       <div style="display:flex;gap:8px;margin-top:6px">
         <button class="btn gold small" id="clAll" ${sts.length ? '' : 'disabled'}>تحميل PDF للحسابات</button>
         <button class="btn small" id="clOps" ${live.length ? '' : 'disabled'}>PDF التشغيل (بدون أسعار)</button>
-        <button class="btn small" id="clCsv" ${sts.length ? '' : 'disabled'}>إكسيل</button>
+        <button class="btn small" id="clCsv" ${sts.length ? '' : 'disabled'}>إكسل كل المقاولين</button>
       </div>
       <p class="hint" style="margin-top:8px">لكل مقاول: ساعات تشغيل معداته، المبلغ النقدي المستحق، والخصم (ساعات ونقدي). التقارير الملغية مش محسوبة.</p>
     </div>
@@ -2237,10 +2298,10 @@ function renderClose() {
     </div>`;
   $('#clMonth').onchange = (e) => { S.closeMonth = e.target.value; renderClose(); };
   if ($('#stmQ')) $('#stmQ').oninput = (e) => { S.stmQuery = e.target.value; const pos = e.target.selectionStart; renderClose(); const el = $('#stmQ'); el.focus(); el.setSelectionRange(pos, pos); };
-  $$('[data-stm]').forEach(n => n.onclick = () => renderStatements(m, n.dataset.stm));
+  $$('[data-stm]').forEach(n => n.onclick = () => { S.stmFrom = ''; S.stmTo = ''; renderStatements(m, n.dataset.stm); });
   if ($('#clOps')) $('#clOps').onclick = () => renderOpsMonth(m, true);
-  if ($('#clAll')) $('#clAll').onclick = () => renderStatements(m);
-  if ($('#clCsv')) $('#clCsv').onclick = () => { download(`contractor-statements-${m}.csv`, statementsCSV(sts, m), 'text/csv;charset=utf-8'); toast('نزل ملف الإكسيل'); };
+  if ($('#clAll')) $('#clAll').onclick = () => { S.stmFrom = ''; S.stmTo = ''; renderStatements(m); };
+  if ($('#clCsv')) $('#clCsv').onclick = () => { const pool = live.filter(r => r.status !== 'rejected'); if (!pool.length) return toast('مفيش تقارير'); exportContractorsXlsx(pool, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`); toast('نزل إكسل كل المقاولين'); };
   if ($('#clClose')) $('#clClose').onclick = () => {
     modal(`<h3>إقفال ${monthLabel(m)}؟</h3><p>التقارير (${live.length}) هتختفي من قوايم الموظفين والتشغيل والحسابات. البيانات محفوظة وتقدر ترجعها من المسؤول.</p>
       <div class="acts"><button class="btn small gold" id="clYes">أيوه، اقفل</button><button class="btn small ghost" onclick="__closeModal()">لأ</button></div>`);
@@ -2248,6 +2309,127 @@ function renderClose() {
   };
   if ($('#clReopen')) $('#clReopen').onclick = async () => { try { await api.reopenMonth(m); toast('اتفتح الشهر'); renderClose(); } catch (e) { toast(e.message); } };
   if ($('#clPurge')) $('#clPurge').onclick = async () => { try { const n = await api.purgeMonth(m, ($('#clWord').value || '').trim()); toast(`اتحذف ${n} تقرير نهائيًا`); renderClose(); } catch (e) { toast(e.message || 'مشكلة'); } };
+}
+
+/* ================= التقفيل الأسبوعي ================= */
+async function renderWeekly() {
+  if (S.weeks == null) {
+    view.innerHTML = '<div class="card"><div class="hint">بيحمّل التقفيلات الأسبوعية…</div></div>';
+    await ensureWeeks();
+    if (S.tab !== 'weekly') return;
+  }
+  const reps = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
+  const byWk = new Map();
+  for (const r of reps) {
+    const w = weekOfDate(r.date); if (!w) continue;
+    if (!byWk.has(w.start)) byWk.set(w.start, { start: w.start, end: w.end, list: [] });
+    byWk.get(w.start).list.push(r);
+  }
+  const weeks = Array.from(byWk.values()).sort((a, b) => b.start.localeCompare(a.start));
+  const cur = weeks.find(x => x.start === S.wkSel);
+  if (S.wkSel && !cur) { S.wkSel = null; S.wkCt = null; }
+  if (cur && S.wkCt) {
+    return renderCtPeriod({
+      key: 'wk', name: S.wkCt, pool: cur.list,
+      defFrom: cur.start, defTo: cur.end,
+      title: esc(S.wkCt), subtitle: `أسبوع ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}`,
+      back: () => { S.wkCt = null; render(); window.scrollTo(0, 0); }
+    });
+  }
+  if (cur) {
+    const cl = weekClosedInfo(cur.end);
+    const canWk = api.mode === 'server';
+    const ctCnt = new Map();
+    cur.list.forEach(r => (r.contractors || []).forEach(c => { const nm = ctName(c); ctCnt.set(nm, (ctCnt.get(nm) || 0) + 1); }));
+    const cts = Array.from(ctCnt.keys()).sort((a, b) => a.localeCompare(b, 'ar'));
+    view.innerHTML = `
+      <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button class="btn ghost small" id="wkBack">→ التقفيل الأسبوعي</button>
+        <div style="flex:1;min-width:150px"><b style="font-size:16px">من ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}</b>
+          <div class="hint">${cur.list.length} تقرير · ${cl ? 'مقفول' + (cl.closed_at ? ' ' + fmtDate(String(cl.closed_at).slice(0, 10)) : '') : 'مفتوح'}</div></div>
+        <button class="btn small" id="wkXlsAll">إكسل كل المقاولين</button>
+        ${canWk ? (cl ? `<button class="btn small gold" id="wkReopen">إعادة فتح الأسبوع</button>` : `<button class="btn small gold" id="wkClose">قفّل الأسبوع</button>`) : ''}
+      </div>
+      <div class="card"><h2><span class="n">م</span> مقاولين الأسبوع <span class="pill" style="margin-inline-start:6px">${cts.length}</span></h2>
+        ${cts.map(nm => `<div class="rep" data-wkct="${esc(nm)}"><div class="seq">${ctCnt.get(nm)}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(nm)} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('') || '<div class="empty">مفيش تقارير في الأسبوع ده.</div>'}
+      </div>`;
+    $('#wkBack').onclick = () => { S.wkSel = null; S.wkCt = null; render(); window.scrollTo(0, 0); };
+    $('#wkXlsAll').onclick = () => { exportContractorsXlsx(cur.list, `أسبوع ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}`, `week-${cur.start}.xlsx`); toast('نزل إكسل كل مقاولين الأسبوع'); };
+    $$('[data-wkct]').forEach(n => n.onclick = () => { S.wkCt = n.dataset.wkct; render(); window.scrollTo(0, 0); });
+    const wc = $('#wkClose');
+    if (wc) wc.onclick = () => {
+      modal(`<h3>تقفيل الأسبوع؟</h3><p>من ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)} · التقارير (${cur.list.length}) هتتنقل من قايمة التقارير النشطة للتقفيل الأسبوعي، وتفضل تتجمع في التقفيل الشهري لحد ما الشهر يتقفل ويتأرشف.</p>
+        <div class="acts"><button class="btn small gold" id="wkYes">أيوه، قفّل</button><button class="btn small ghost" onclick="__closeModal()">لأ</button></div>`);
+      $('#wkYes').onclick = async () => { try { await api.closeWeek(cur.start, cur.end); closeModal(); toast('اتقفل الأسبوع'); render(); } catch (e) { toast(e.message || 'مشكلة'); } };
+    };
+    const wr = $('#wkReopen');
+    if (wr) wr.onclick = () => {
+      confirmBox('إعادة فتح الأسبوع ده؟ تقاريره هترجع للقايمة النشطة.').then(async (ok) => {
+        if (!ok) return;
+        try { await api.reopenWeek(cur.end); toast('اتفتح الأسبوع'); render(); } catch (e) { toast(e.message || 'مشكلة'); }
+      });
+    };
+    return;
+  }
+  view.innerHTML = `
+    <div class="card">
+      <h2><span class="n">س</span> التقفيل الأسبوعي</h2>
+      <p class="hint" style="margin:-4px 0 0">الأسبوع من السبت للجمعة. اضغط على أسبوع عشان تشوف مقاولينه وتقاريرهم، أو تقفّله. الأسابيع المقفولة بتتجمع في «التقفيل الشهري» لحد ما الشهر يتقفل.</p>
+    </div>
+    ${weeks.length ? weeks.map(w => {
+      const cl = weekClosedInfo(w.end);
+      return `<div class="rep" data-wk="${w.start}"><div class="seq">${w.list.length}</div><div class="body"><div class="t">من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${cl ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.list.length} تقرير${cl && cl.closed_by ? ' · اتقفل بواسطة ' + esc(cl.closed_by) : ''}</div></div><span style="color:var(--muted)">‹</span></div>`;
+    }).join('') : '<div class="card"><div class="empty">مفيش تقارير نشطة لسه. أول ما توصل تقارير هتظهر هنا متجمعة بالأسبوع.</div></div>'}`;
+  $$('[data-wk]').forEach(n => n.onclick = () => { S.wkSel = n.dataset.wk; S.wkCt = null; render(); window.scrollTo(0, 0); });
+}
+
+/* صفحة تقارير مقاول لفترة (من/إلى) مع طباعة وإكسل — بتتستخدم في الأسبوعي وقايمة التقارير */
+function renderCtPeriod(cfg) {
+  const from = S[cfg.key + 'From'] || cfg.defFrom || '';
+  const to = S[cfg.key + 'To'] || cfg.defTo || '';
+  const inR = cfg.pool.filter(r => inRange(r, from, to));
+  const shown = inR.filter(r => (r.contractors || []).some(c => ctName(c) === cfg.name)).sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.seq - b.seq);
+  const lbl = periodLabel(from, to);
+  const row2 = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div></div>${statusBadge(r.status)}</div>`;
+  view.innerHTML = `
+    <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <button class="btn ghost small" id="ctb">→ رجوع</button>
+      <div style="flex:1;min-width:150px"><b style="font-size:16px">${cfg.title}</b><div class="hint">${cfg.subtitle} · ${shown.length} تقرير</div></div>
+      <button class="btn small" id="ctXls">إكسل المقاول</button>
+      <button class="btn small gold" id="ctPrint">طباعة كشف</button>
+    </div>
+    <div class="card" style="padding:10px"><div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">
+      <div class="field" style="margin:0"><label>من</label><input type="date" id="ctFrom" value="${from}"></div>
+      <div class="field" style="margin:0"><label>إلى</label><input type="date" id="ctTo" value="${to}"></div></div>
+      <button class="btn small ghost" id="ctGo" style="margin-top:8px">تطبيق الفترة</button>
+      <div class="hint" style="margin:6px 0 0">تقدر تطبع أو تصدّر كشف المقاول لأي فترة.</div></div>
+    ${shown.length ? shown.map(row2).join('') : '<div class="card"><div class="empty">مفيش تقارير للمقاول ده في الفترة دي.</div></div>'}`;
+  $('#ctb').onclick = cfg.back;
+  $('#ctGo').onclick = () => { S[cfg.key + 'From'] = $('#ctFrom').value; S[cfg.key + 'To'] = $('#ctTo').value; render(); };
+  $('#ctXls').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); exportContractorsXlsx(one, `${cfg.name} · ${lbl}`, `contractor-${cfg.name}-${from || 'all'}-${to || 'all'}.xlsx`); toast('نزل إكسل ' + cfg.name); };
+  $('#ctPrint').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); printSheets(one, `${cfg.name} · ${lbl}`); };
+  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+}
+
+function printSheets(reps, label) {
+  const list = statementsIn(reps);
+  view.innerHTML = `
+    <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <div><b>كشف مقاول — ${esc(label)}</b><div class="hint">مقاس A4 · كشف لكل مقاول (${list.length})</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn small gold" id="psPrint">طباعة</button>
+        <button class="btn small ghost" id="psBack">رجوع</button>
+      </div>
+    </div>
+    ${list.length ? list.map(st => statementSheet(st, label)).join('') : '<div class="card"><div class="empty">مفيش تقارير.</div></div>'}`;
+  $('#psPrint').onclick = () => { const t = document.title; document.title = 'contractor-statement'; window.print(); document.title = t; };
+  $('#psBack').onclick = () => { render(); };
+}
+
+/* صفحة مقاول من قايمة التقارير النشطة */
+function renderCtListPage() {
+  const pool = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
+  renderCtPeriod({ key: 'ls', name: S.lsCt, pool, defFrom: '', defTo: '', title: esc(S.lsCt), subtitle: 'كل التقارير النشطة', back: () => { S.lsCt = null; render(); } });
 }
 
 /* ================= branding (logo + Arabic/English name) ================= */
@@ -2525,6 +2707,7 @@ function render() {
   else if (S.tab === 'health') renderHealth(false);
   else if (S.tab === 'dayclose') { if (S.role === 'ops' || S.role === 'admin') renderDayClose(); else renderForm(); }
   else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
+  else if (S.tab === 'weekly') { if (S.role === 'accounting' || S.role === 'admin') renderWeekly(); else renderForm(); }
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
   else if (S.tab === 'archived') { if (S.role === 'accounting' || S.role === 'admin') renderArchived(); else renderForm(); }
   else if (S.tab === 'vault') renderVault();
