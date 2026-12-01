@@ -376,7 +376,7 @@ const eqName = (x) => (x.type || '') + (x.model ? ' – ' + x.model : '');
 const eqOf = (id) => (S.equipment || []).find(e => e.id === id);
 function rateOfRow(r) {
   const e = r.eqId && eqOf(r.eqId);
-  if (e && e.work != null) return { work: e.work, wait: e.wait };
+  if (e && e.work != null) return { work: e.work, wait: e.wait, waitND: e.wait_nd ?? e.waitND };
   if (r.rate) return r.rate;
   return { work: 0, wait: 0 };
 }
@@ -432,7 +432,8 @@ function rowCalc(r) {
   const work = timed ? rowHours(r) : (r.work !== '' && r.work != null ? num(r.work) : 0);
   const wait = num(r.wait);
   const rate = rateOfRow(r);
-  const money = work * num(rate.work) + wait * (num(rate.wait) || num(rate.work) / 2) - num(r.discCash);
+  const waitRate = r.noDriver ? (num(rate.waitND) || num(rate.wait) || num(rate.work) / 2) : (num(rate.wait) || num(rate.work) / 2);
+  const money = work * num(rate.work) + wait * waitRate - num(r.discCash);
   return { work, wait, discH: num(r.discH), discCash: num(r.discCash), rate, money };
 }
 function totalsOf(rep) {
@@ -650,7 +651,7 @@ function equipmentCard(r, ci, ri) {
       <div class="head"><span class="idx">معدة ${ri + 1}</span><button class="del" data-delrow="${ci}:${ri}">حذف</button></div>
       <div class="grid">
         ${regs.length ? `<div class="field" style="grid-column:1/-1"><label>المعدة (من معدات المقاول)</label>
-          <select data-k="c.${ci}.r.${ri}.eqId"><option value="">— معدة غير مسجلة (اكتب يدوي) —</option>${regs.map(e => `<option value="${esc(e.id)}" ${r.eqId === e.id ? 'selected' : ''}>${esc(e.name)}${e.type ? ' · ' + esc(e.type) : ''}${e.code ? ' · ' + esc(e.code) : ''}</option>`).join('')}</select></div>` : ''}
+          <select data-k="c.${ci}.r.${ri}.eqId"><option value="">— معدة غير مسجلة (اكتب يدوي) —</option>${regs.map(e => `<option value="${esc(e.id)}" ${r.eqId === e.id ? 'selected' : ''}>${esc(e.name)}${e.type && e.type !== e.name ? ' · ' + esc(e.type) : ''}${e.code ? ' · ' + esc(e.code) : ''}</option>`).join('')}</select></div>` : ''}
         ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">المعدة: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>المعدة</label><input data-k="c.${ci}.r.${ri}.type" value="${esc(r.type)}" placeholder="مثال: حفار كوماتسو 200"></div>
       `}
         <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" value="${esc(r.code)}" placeholder="مثال: 10"></div>
@@ -661,6 +662,7 @@ function equipmentCard(r, ci, ri) {
         <div class="field"><label>خصم نقدي (جنيه)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.discCash" value="${esc(r.discCash)}" placeholder="0"></div>
         <div class="field"><label>التوقف (ساعة)</label><input inputmode="decimal" data-k="c.${ci}.r.${ri}.stop" value="${esc(r.stop)}" placeholder="0"></div>
         <div class="field"><label>ملاحظة المعدة</label><input data-k="c.${ci}.r.${ri}.note" value="${esc(r.note)}" placeholder="اختياري"></div>
+        <div class="field" style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer"><input type="checkbox" data-k="c.${ci}.r.${ri}.noDriver" ${r.noDriver ? 'checked' : ''} style="width:18px;height:18px"> انتظار بدون سائق (ساعات الانتظار بسعر «بدون سائق»)</label></div>
       </div>
       <div class="tot"><span class="pill">صافي ساعات العمل: <b>${fmt(h.work)}</b></span>${(r.start||r.end)&&(parseTime(r.start)==null||parseTime(r.end)==null)?'<span class="pill" style="color:#b91c1c">اكتب الوقت زي: ٨ ص أو ٧ م</span>':''}<span class="pill">الانتظار: <b>${fmt(h.wait)}</b></span></div>
     </div>`;
@@ -671,7 +673,7 @@ function onFormInput(e) {
   const k = t.dataset.k;
   if (!k) return;
   const path = k.split('.').map(p => p === 'r' ? 'rows' : p === 'c' ? 'contractors' : p).join('.');
-  setPath(S.draft, path, t.value);
+  setPath(S.draft, path, t.type === 'checkbox' ? t.checked : t.value);
   const mm = k.match(/^c\.(\d+)\.r\.(\d+)\./);
   if (mm && t.closest('.eq')) {
     const r = S.draft.contractors[+mm[1]].rows[+mm[2]], c = rowCalc(r), box = t.closest('.eq');
@@ -681,7 +683,7 @@ function onFormInput(e) {
   }
   if (/\.eqId$/.test(k)) {
     const e = eqOf(t.value), base = path.replace(/eqId$/, '');
-    setPath(S.draft, base + 'type', e ? e.type || '' : ''); setPath(S.draft, base + 'model', e ? e.name : ''); if (e && e.code) setPath(S.draft, base + 'code', e.code);
+    setPath(S.draft, base + 'type', e ? e.type || '' : ''); setPath(S.draft, base + 'model', e && e.name !== e.type ? e.name : ''); if (e && e.code) setPath(S.draft, base + 'code', e.code);
     const y = window.scrollY; render(); window.scrollTo(0, y);
   }
 }
@@ -1012,7 +1014,7 @@ function reportCard(r) {
 function openReport(id) {
   const r = S.reports.find(x => x.id === id);
   if (!r) return;
-  const t = r.totals || totalsOf(r);
+  const t = seesMoney() ? totalsOf(r) : (r.totals || totalsOf(r));
   const rowsHTML = (r.contractors || []).map(c => `
     <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
       <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px">
@@ -1080,7 +1082,7 @@ function sheetHTML(rep, copy) {
         const cells = [`${i}`, esc(eqName(r)), esc(r.code), esc(r.start || '—'), esc(r.end || '—'),
           fmt(cc.wait), fmt(cc.work), fmt(cc.discH), fmt(num(r.discCash)), fmt(num(r.stop))];
         if (money) cells.push(fmt(cc.rate.work), fmt(Math.round(cc.money)));
-        cells.push(esc(r.note || ''));
+        cells.push((r.noDriver ? '[انتظار بدون سائق] ' : '') + esc(r.note || ''));
         return `<tr>${cells.map(v => `<td>${v}</td>`).join('')}</tr>`;
       }).join('')}
       </tbody>
@@ -1174,12 +1176,11 @@ function renderContractorEquip(name) {
     <div class="card">
       <h2><span class="n">+</span> إضافة معدة لـ ${esc(name)}</h2>
       <div class="grid">
-        <div class="field"><label>اسم / موديل المعدة</label><input id="eqN" placeholder="مثال: حفار 1"></div>
-        <div class="field"><label>النوع</label><input id="eqT" list="dlEqT" placeholder="مثال: حفار"><datalist id="dlEqT">${typesAll().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+        <div class="field"><label>المعدة</label><input id="eqN" list="dlEqT" placeholder="مثال: حفار هيتاشي ZX200"><datalist id="dlEqT">${Array.from(new Set([...typesAll(), ...(S.equipment || []).map(e => e.name)])).map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
         <div class="field"><label>الكود</label><input id="eqK" placeholder="اختياري"></div>
-        <div class="field"><label>&nbsp;</label><span></span></div>
         <div class="field"><label>سعر ساعة العمل</label><input id="eqW" inputmode="decimal"></div>
         <div class="field"><label>سعر ساعة الانتظار</label><input id="eqWt" inputmode="decimal" placeholder="نص السعر"></div>
+        <div class="field" style="grid-column:1/-1"><label>سعر ساعة الانتظار بدون سائق</label><input id="eqWnd" inputmode="decimal"></div>
       </div>
       <button class="btn gold" id="eqAdd" style="width:100%;margin-top:10px">إضافة المعدة</button>
     </div>
@@ -1191,6 +1192,7 @@ function renderContractorEquip(name) {
           <div class="field"><label>الكود</label><input value="${esc(x.code || '')}" disabled></div>
           <div class="field"><label>سعر العمل / ساعة</label><input data-dwork="${xi}" inputmode="decimal"></div>
           <div class="field"><label>سعر الانتظار / ساعة</label><input data-dwait="${xi}" inputmode="decimal" placeholder="نص السعر"></div>
+          <div class="field" style="grid-column:1/-1"><label>سعر الانتظار بدون سائق</label><input data-dwnd="${xi}" inputmode="decimal"></div>
         </div>
         <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small gold" data-dsave="${xi}">حفظ السعر</button></div></div>`).join('') : ''}
       ${list.length ? list.map(e => `<div class="eq eqrow" data-eid="${esc(e.id)}" style="background:#fff">
@@ -1201,6 +1203,7 @@ function renderContractorEquip(name) {
           <div class="field"><label>&nbsp;</label><span></span></div>
           <div class="field"><label>سعر العمل / ساعة</label><input data-f="work" inputmode="decimal" value="${e.work ?? ''}"></div>
           <div class="field"><label>سعر الانتظار / ساعة</label><input data-f="wait" inputmode="decimal" value="${e.wait ?? ''}"></div>
+          <div class="field"><label>سعر الانتظار بدون سائق</label><input data-f="waitND" inputmode="decimal" value="${e.wait_nd ?? ''}"></div>
         </div>
         <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small gold" data-eqsave="${esc(e.id)}">حفظ</button><button class="btn small danger" data-eqdel="${esc(e.id)}">حذف</button></div></div>`).join('') : '<div class="empty">لسه مفيش معدات للمقاول ده. ضيف أول معدة من فوق.</div>'}
       <button class="btn danger small" id="ctDel" style="width:100%;margin-top:6px">حذف المقاول ومعداته</button>
@@ -1212,7 +1215,7 @@ function renderContractorEquip(name) {
   $('#eqAdd').onclick = async () => {
     try {
       const w = num(val('#eqW'));
-      await api.eqSave({ contractor: name, name: val('#eqN'), type: val('#eqT'), code: val('#eqK'), work: w, wait: num(val('#eqWt')) || Math.round(w / 2) });
+      await api.eqSave({ contractor: name, name: val('#eqN'), type: val('#eqN'), code: val('#eqK'), work: w, wait: num(val('#eqWt')) || Math.round(w / 2), waitND: num(val('#eqWnd')) });
       toast('اتضافت المعدة'); renderEquip();
     } catch (e) { toast(e.message || 'مشكلة'); }
   };
@@ -1220,12 +1223,13 @@ function renderContractorEquip(name) {
     const x = extra[+b.dataset.dsave], row = b.closest('.eqrow');
     const w = num(row.querySelector(`[data-dwork="${b.dataset.dsave}"]`).value);
     const wt = num(row.querySelector(`[data-dwait="${b.dataset.dsave}"]`).value) || Math.round(w / 2);
+    const wnd = num(row.querySelector(`[data-dwnd="${b.dataset.dsave}"]`).value);
     if (!w) { toast('اكتب سعر ساعة العمل'); return; }
-    try { await api.eqSave({ contractor: name, name: x.name, type: x.type, code: x.code || '', work: w, wait: wt }); toast('اتسجلت المعدة بسعرها'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
+    try { await api.eqSave({ contractor: name, name: x.name, type: x.type, code: x.code || '', work: w, wait: wt, waitND: wnd }); toast('اتسجلت المعدة بسعرها'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
   });
   $$('[data-eqsave]').forEach(b => b.onclick = async () => {
     const row = b.closest('.eqrow'), cur = eqOf(b.dataset.eqsave); const g = (f) => row.querySelector(`[data-f=${f}]`).value.trim();
-    try { await api.eqSave({ id: cur.id, contractor: cur.contractor, name: g('name'), type: g('type'), code: g('code'), work: num(g('work')), wait: num(g('wait')) }); toast('اتحفظت'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
+    try { await api.eqSave({ id: cur.id, contractor: cur.contractor, name: g('name'), type: g('type'), code: g('code'), work: num(g('work')), wait: num(g('wait')), waitND: num(g('waitND')) }); toast('اتحفظت'); renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); }
   });
   $$('[data-eqdel]').forEach(b => b.onclick = async () => {
     if (!(await confirmBox('حذف المعدة دي؟ التقارير القديمة بتحتفظ بالسعر اللي اتسجل وقت التسليم.'))) return;
