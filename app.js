@@ -879,12 +879,22 @@ function isArchived(r) { return api.mode === 'server' ? !!r.archived : closedLis
 
 /* ================= التقفيل الأسبوعي: أدوات ================= */
 const isoD = (d) => { const p = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
-/* الأسبوع من السبت للجمعة */
+const CAIRO_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' });
+const todayCairo = () => CAIRO_FMT.format(new Date());
+/* الأسابيع جوه كل شهر: أول أسبوع من يوم 1 لحد الجمعة، وبعدها سبت-جمعة، وآخر أسبوع لحد آخر الشهر */
 const weekOfDate = (dateISO) => {
-  const d = new Date(String(dateISO || '') + 'T00:00:00'); if (isNaN(d)) return null;
-  const off = (d.getDay() + 1) % 7; d.setDate(d.getDate() - off);
-  const e = new Date(d); e.setDate(e.getDate() + 6);
-  return { start: isoD(d), end: isoD(e) };
+  const [y, m, dd] = String(dateISO || '').split('-').map(Number);
+  if (!y || !m || !dd) return null;
+  const monthStart = new Date(Date.UTC(y, m - 1, 1));
+  const monthEnd = new Date(Date.UTC(y, m, 0));
+  const cur = new Date(Date.UTC(y, m - 1, dd));
+  const off = (cur.getUTCDay() + 1) % 7;
+  const start = new Date(cur); start.setUTCDate(start.getUTCDate() - off);
+  if (start < monthStart) start.setTime(monthStart.getTime());
+  const fri = new Date(start); fri.setUTCDate(fri.getUTCDate() + ((5 - start.getUTCDay() + 7) % 7));
+  const end = fri > monthEnd ? monthEnd : fri;
+  const iso = (x) => x.toISOString().slice(0, 10);
+  return { start: iso(start), end: iso(end), month: `${y}-${String(m).padStart(2, '0')}` };
 };
 const inRange = (r, from, to) => (!from || (r.date || '') >= from) && (!to || (r.date || '') <= to);
 const ctName = (c) => ((c && c.name) || '').trim() || 'بدون اسم';
@@ -892,10 +902,18 @@ const onlyCt = (reps, name) => reps.map(r => ({ ...r, contractors: (r.contractor
 const monthEnd = (m) => { const [y, mm] = String(m).split('-').map(Number); return isoD(new Date(y, mm, 0)); };
 const periodLabel = (from, to) => from && to ? `من ${fmtDate(from)} لـ ${fmtDate(to)}` : from ? `من ${fmtDate(from)}` : to ? `لـ ${fmtDate(to)}` : 'كل الفترات';
 async function ensureWeeks() {
-  if (api.mode !== 'server') { S.weeks = S.weeks || []; return; }
-  try { S.weeks = (await api.weekly()).weeks || []; } catch (e) { S.weeks = []; }
+  if (api.mode !== 'server') { S.weeks = S.weeks || { today: todayCairo(), closed: [], reopened: [] }; return; }
+  try { S.weeks = await api.weekly(); } catch (e) { S.weeks = { today: todayCairo(), closed: [], reopened: [] }; }
 }
-const weekClosedInfo = (end) => (S.weeks || []).find(w => w.end === end);
+/* حالة الأسبوع: فتح يدوي يكسب، بعده قفل يدوي، وإلا قفل تلقائي لو الجمعة/آخر الشهر فاتت بتوقيت القاهرة */
+const weekState = (w) => {
+  const wk = (S.weeks || {});
+  if ((wk.reopened || []).find(x => x.wk === w.start)) return { closed: false, reopened: true };
+  const cl = (wk.closed || []).find(x => x.wk === w.start);
+  if (cl) return { closed: true, manual: true, by: cl.closed_by, at: cl.closed_at };
+  if (w.end < (wk.today || todayCairo())) return { closed: true, auto: true };
+  return { closed: false };
+};
 const ctNamesAll = () => {
   const s = new Set((S.contractors || []).map(c => String(c.name || c || '').trim()).filter(Boolean));
   (S.reports || []).forEach(r => (r.contractors || []).forEach(c => s.add(ctName(c))));
@@ -2271,8 +2289,8 @@ function renderClose() {
       const wks = Array.from(wkMap.values()).sort((a, b) => a.start.localeCompare(b.start));
       if (!wks.length) return '';
       return `<div class="card"><h2><span class="n">أ</span> أسابيع الشهر</h2>
-        ${wks.map(w => { const cl = weekClosedInfo(w.end); return `<div class="rep"><div class="seq">${w.n}</div><div class="body"><div class="t">من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${cl ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.n} تقرير</div></div></div>`; }).join('')}
-        <p class="hint" style="margin:6px 0 0">قفّل الأسابيع من تبويب «التقفيل الأسبوعي». إقفال الشهر بيأرشف كل أسابيعه.</p></div>`;
+        ${wks.map(w => { const st = weekState(w); return `<div class="rep"><div class="seq">${w.n}</div><div class="body"><div class="t">من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${st.closed ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.n} تقرير${st.auto ? ' · اتقفل تلقائيًا' : ''}</div></div></div>`; }).join('')}
+        <p class="hint" style="margin:6px 0 0">الأسابيع بتتقفل تلقائيًا في نهايتها، وإقفال الشهر بيأرشف كل أسابيعه وتقاريره.</p></div>`;
     })()}
     <div class="card">
       <h2><span class="n">١</span> كشوف المقاولين</h2>
@@ -2322,7 +2340,7 @@ async function renderWeekly() {
   const byWk = new Map();
   for (const r of reps) {
     const w = weekOfDate(r.date); if (!w) continue;
-    if (!byWk.has(w.start)) byWk.set(w.start, { start: w.start, end: w.end, list: [] });
+    if (!byWk.has(w.start)) byWk.set(w.start, { start: w.start, end: w.end, month: w.month, list: [] });
     byWk.get(w.start).list.push(r);
   }
   const weeks = Array.from(byWk.values()).sort((a, b) => b.start.localeCompare(a.start));
@@ -2337,7 +2355,7 @@ async function renderWeekly() {
     });
   }
   if (cur) {
-    const cl = weekClosedInfo(cur.end);
+    const st = weekState(cur);
     const canWk = api.mode === 'server';
     const ctCnt = new Map();
     cur.list.forEach(r => (r.contractors || []).forEach(c => { const nm = ctName(c); ctCnt.set(nm, (ctCnt.get(nm) || 0) + 1); }));
@@ -2345,10 +2363,11 @@ async function renderWeekly() {
     view.innerHTML = `
       <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <button class="btn ghost small" id="wkBack">→ التقفيل الأسبوعي</button>
-        <div style="flex:1;min-width:150px"><b style="font-size:16px">من ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}</b>
-          <div class="hint">${cur.list.length} تقرير · ${cl ? 'مقفول' + (cl.closed_at ? ' ' + fmtDate(String(cl.closed_at).slice(0, 10)) : '') : 'مفتوح'}</div></div>
+        <div style="flex:1;min-width:150px"><b style="font-size:16px">${monthLabel(cur.month)} · من ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}</b>
+          <div class="hint">${cur.list.length} تقرير · ${st.closed ? 'مقفول' + (st.auto ? ' تلقائيًا' : '') + (st.at ? ' ' + fmtDate(String(st.at).slice(0, 10)) : '') : 'مفتوح · بيتقفل تلقائيًا ' + fmtDate(cur.end)}</div></div>
         <button class="btn small" id="wkXlsAll">إكسل كل المقاولين</button>
-        ${canWk ? (cl ? `<button class="btn small gold" id="wkReopen">إعادة فتح الأسبوع</button>` : `<button class="btn small gold" id="wkClose">قفّل الأسبوع</button>`) : ''}
+        ${canWk && st.closed ? `<button class="btn small gold" id="wkReopen">إعادة فتح الأسبوع</button>` : ''}
+        ${canWk && st.reopened ? `<button class="btn small gold" id="wkClose">قفّل الأسبوع</button>` : ''}
       </div>
       <div class="card"><h2><span class="n">م</span> مقاولين الأسبوع <span class="pill" style="margin-inline-start:6px">${cts.length}</span></h2>
         ${cts.map(nm => `<div class="rep" data-wkct="${esc(nm)}"><div class="seq">${ctCnt.get(nm)}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(nm)} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('') || '<div class="empty">مفيش تقارير في الأسبوع ده.</div>'}
@@ -2366,7 +2385,7 @@ async function renderWeekly() {
     if (wr) wr.onclick = () => {
       confirmBox('إعادة فتح الأسبوع ده؟ تقاريره هترجع للقايمة النشطة.').then(async (ok) => {
         if (!ok) return;
-        try { await api.reopenWeek(cur.end); toast('اتفتح الأسبوع'); render(); } catch (e) { toast(e.message || 'مشكلة'); }
+        try { await api.reopenWeek(cur.start); toast('اتفتح الأسبوع'); render(); } catch (e) { toast(e.message || 'مشكلة'); }
       });
     };
     return;
@@ -2374,11 +2393,11 @@ async function renderWeekly() {
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">س</span> التقفيل الأسبوعي</h2>
-      <p class="hint" style="margin:-4px 0 0">الأسبوع من السبت للجمعة. اضغط على أسبوع عشان تشوف مقاولينه وتقاريرهم، أو تقفّله. الأسابيع المقفولة بتتجمع في «التقفيل الشهري» لحد ما الشهر يتقفل.</p>
+      <p class="hint" style="margin:-4px 0 0">كل شهر متقسّم لأسابيع: أول أسبوع من يوم 1 لحد أول جمعة، وبعدها من السبت للجمعة، وآخر أسبوع لحد آخر الشهر. الأسبوع بيتقفل تلقائيًا في نهايته (بتوقيت القاهرة)، وتقدر تعيد فتحه لو احتجت. الأسابيع المقفولة بتتجمع في «التقفيل الشهري» لحد ما الشهر يتقفل.</p>
     </div>
     ${weeks.length ? weeks.map(w => {
-      const cl = weekClosedInfo(w.end);
-      return `<div class="rep" data-wk="${w.start}"><div class="seq">${w.list.length}</div><div class="body"><div class="t">من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${cl ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.list.length} تقرير${cl && cl.closed_by ? ' · اتقفل بواسطة ' + esc(cl.closed_by) : ''}</div></div><span style="color:var(--muted)">‹</span></div>`;
+      const st = weekState(w);
+      return `<div class="rep" data-wk="${w.start}"><div class="seq">${w.list.length}</div><div class="body"><div class="t">${monthLabel(w.month)} · من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${st.closed ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.list.length} تقرير${st.manual && st.by ? ' · اتقفل بواسطة ' + esc(st.by) : st.auto ? ' · اتقفل تلقائيًا' : st.closed ? '' : ' · بيتقفل ' + fmtDate(w.end)}</div></div><span style="color:var(--muted)">‹</span></div>`;
     }).join('') : '<div class="card"><div class="empty">مفيش تقارير نشطة لسه. أول ما توصل تقارير هتظهر هنا متجمعة بالأسبوع.</div></div>'}`;
   $$('[data-wk]').forEach(n => n.onclick = () => { S.wkSel = n.dataset.wk; S.wkCt = null; render(); window.scrollTo(0, 0); });
 }
