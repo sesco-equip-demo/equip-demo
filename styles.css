@@ -146,6 +146,12 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 .modal .box{background:#fff;border-radius:18px;padding:18px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(10,25,40,.35)}
 .modal .box.wide{max-width:min(1100px,95vw);max-height:92vh;overflow:auto}
 .modal .box.wide table{margin-inline:auto}
+.modal .box.wide table{table-layout:auto}
+.modal .box.wide th,.modal .box.wide td{word-break:keep-all;overflow-wrap:normal;white-space:normal}
+@media (max-width: 600px){
+  .modal .box.wide table{font-size:11px !important}
+  .modal .box.wide th,.modal .box.wide td{padding:3px 2px !important}
+}
 .modal h3{margin:0 0 8px;font-size:16px;color:var(--navy)}
 .modal p{margin:0 0 14px;font-size:13.5px;color:#334155}
 .modal .acts{display:flex;gap:8px;justify-content:flex-start}
