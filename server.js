@@ -315,6 +315,8 @@ async function api(req, res, url) {
       if (row.status === 'submitted' && b.status === 'confirmed' && onlyKeys('status')) allowed = true;
       if (row.status === 'submitted' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
         if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; }
+      if (row.status === 'confirmed' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
+        if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الإعادة' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; extra.rerouted = true; extra.reroutedAt = new Date().toISOString(); }
     } else if (role === 'employee') {
       if (row.status === 'draft' && oldBody.createdBy === ses.username && !('createdBy' in b)) {
         if (closedSet().has(monthOf(b.date || oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل.' });
