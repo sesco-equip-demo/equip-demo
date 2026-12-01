@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT NOT NU
 CREATE TABLE IF NOT EXISTS closed_months(month TEXT PRIMARY KEY, closed_by TEXT, closed_at TEXT);
 CREATE TABLE IF NOT EXISTS closed_weeks(wk TEXT PRIMARY KEY, start TEXT, end TEXT, closed_by TEXT, closed_at TEXT);
 CREATE TABLE IF NOT EXISTS reopened_weeks(wk TEXT PRIMARY KEY, reopened_by TEXT, reopened_at TEXT);
+CREATE TABLE IF NOT EXISTS closings(id INTEGER PRIMARY KEY AUTOINCREMENT, contractor TEXT NOT NULL, from_date TEXT, to_date TEXT, count INTEGER, closed_by TEXT, closed_at TEXT, paid_by TEXT, paid_at TEXT);
 CREATE TABLE IF NOT EXISTS equipment(id TEXT PRIMARY KEY, contractor TEXT NOT NULL, name TEXT NOT NULL, type TEXT, code TEXT, work REAL DEFAULT 0, wait REAL DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS contractors(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
@@ -455,6 +456,64 @@ async function api(req, res, url) {
     db.prepare('DELETE FROM closed_weeks WHERE wk=?').run(wk);
     db.prepare('INSERT OR REPLACE INTO reopened_weeks VALUES(?,?,?)').run(wk, ses.username, new Date().toISOString());
     audit(ses.username, 'week.reopen', wk); pushEvent('reports'); return json(res, 200, { ok: true });
+  }
+  if (p === '/api/closings' && m === 'GET') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    return json(res, 200, db.prepare('SELECT * FROM closings ORDER BY id DESC').all());
+  }
+  if (p === '/api/close-contractor' && m === 'POST') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    const b = await readBody(req);
+    const nm = String(b.contractor || '').trim();
+    const target = normName(nm);
+    if (!target) return json(res, 400, { error: 'اسم المقاول ناقص' });
+    const closed = closedSet();
+    const rows = db.prepare('SELECT * FROM reports').all()
+      .map(x => ({ row: x, body: JSON.parse(x.body) }))
+      .filter(x => x.row.status !== 'canceled' && x.row.status !== 'draft'
+        && !closed.has(monthOf(x.body.date)) && !x.body.closing
+        && (x.body.contractors || []).some(c => normName((c && c.name) || '') === target));
+    if (!rows.length) return json(res, 404, { error: 'مفيش تقارير مفتوحة للمقاول ده' });
+    const open = rows.filter(x => x.row.status !== 'confirmed').length;
+    if (open) return json(res, 409, { error: `فيه ${open} تقرير للمقاول ده لسه غير معتمد. اعتمدهم الأول وبعدها قفّل كشفه.`, open });
+    const dates = rows.map(x => String(x.body.date || '')).sort();
+    const now = new Date().toISOString();
+    const info = db.prepare('INSERT INTO closings(contractor, from_date, to_date, count, closed_by, closed_at) VALUES(?,?,?,?,?,?)')
+      .run(nm, dates[0], dates[dates.length - 1], rows.length, ses.username, now);
+    const cid = Number(info.lastInsertRowid);
+    const no = 'CL-' + String(cid).padStart(4, '0');
+    for (const x of rows) {
+      x.body.closing = { id: cid, no, by: ses.username, at: now };
+      db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(x.body), now, x.row.id);
+    }
+    audit(ses.username, 'contractor.close', no + ':' + rows.length); pushEvent('reports');
+    return json(res, 200, { ok: true, id: cid, no, count: rows.length });
+  }
+  if (p === '/api/reopen-closing' && m === 'POST') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    const b = await readBody(req);
+    const cid = +b.id || 0;
+    if (!db.prepare('SELECT 1 FROM closings WHERE id=?').get(cid)) return json(res, 404, { error: 'القفل ده مش موجود' });
+    const closed = closedSet();
+    let n = 0;
+    for (const x of db.prepare('SELECT * FROM reports').all()) {
+      const body = JSON.parse(x.body);
+      if (!body.closing || +body.closing.id !== cid) continue;
+      if (closed.has(monthOf(body.date))) return json(res, 409, { error: 'شهر التقارير اتقفل واتأرشف. افتح الشهر الأول وبعدها افتح القفل ده.' });
+      delete body.closing;
+      db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(body), new Date().toISOString(), x.id); n++;
+    }
+    db.prepare('DELETE FROM closings WHERE id=?').run(cid);
+    audit(ses.username, 'contractor.reopen', cid + ':' + n); pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+  }
+  if (p === '/api/pay-closing' && m === 'POST') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    const b = await readBody(req);
+    const cid = +b.id || 0;
+    if (!db.prepare('SELECT 1 FROM closings WHERE id=?').get(cid)) return json(res, 404, { error: 'القفل ده مش موجود' });
+    if (b.paid) db.prepare('UPDATE closings SET paid_by=?, paid_at=? WHERE id=?').run(ses.username, new Date().toISOString(), cid);
+    else db.prepare('UPDATE closings SET paid_by=NULL, paid_at=NULL WHERE id=?').run(cid);
+    audit(ses.username, 'contractor.pay', cid + ':' + (!!b.paid)); pushEvent('reports'); return json(res, 200, { ok: true });
   }
   if (p === '/api/close-month' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
