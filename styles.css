@@ -334,6 +334,11 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
   .sheet .copy{margin-top:3px}
   .sheet .tblwrap{overflow:visible !important}
   .sheet th{word-break:normal;overflow-wrap:normal}
+  .sheet tr{break-inside:avoid}
+  .sheet .cname{break-after:avoid;break-inside:avoid}
+  .sheet .kv,.sheet .notes,.sheet .foot{break-inside:avoid}
+  .sheet thead{display:table-header-group}
+  .sheet .pgtag th{background:#fff;border:1px solid #333;text-align:start}
   .sheet table.acc th,.sheet table.acc td{padding:1px 2px;word-break:normal;overflow-wrap:normal}
   .sheet table.acc th:nth-child(1),.sheet table.acc td:nth-child(1){width:3.5%}
   .sheet table.acc th:nth-child(2),.sheet table.acc td:nth-child(2){width:10%}
