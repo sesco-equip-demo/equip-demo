@@ -1190,7 +1190,13 @@ function renderContractorsList(ro) {
   const names = contractorsAll();
   const q = (S.eqQuery || '').trim().toLowerCase();
   const cnt = (n) => (S.equipment || []).filter(e => e.contractor === n).length + derivedEquipFor(n).length;
+  const missing = (n) => derivedEquipFor(n).length + (S.equipment || []).filter(e => e.contractor === n && !((e.work || 0) > 0 || (e.wait || 0) > 0 || (e.wait_nd || 0) > 0)).length;
   const shown = names.filter(n => !q || n.toLowerCase().includes(q));
+  const rows = shown.length ? shown.map(n => {
+    const m = missing(n);
+    const st = m ? `<span style="color:#dc2626;font-weight:700">${m} بدون سعر</span>` : '<span style="color:#16a34a;font-weight:700">كلها متسعّرة</span>';
+    return `<div class="rep" data-ct="${esc(n)}"><div class="seq ${m ? 'bad' : 'ok'}" title="${m ? m + ' معدة بدون أسعار' : 'كل المعدات متسعّرة'}">${m ? m : '✓'}</div><div class="body"><div class="t">${esc(n)}</div><div class="m">${cnt(n)} معدة · ${st}</div></div><span style="color:var(--muted)">‹</span></div>`;
+  }).join('') : `<div class="empty">${names.length ? 'مفيش نتايج.' : 'لسه مفيش مقاولين. ضيف أول مقاول من فوق.'}</div>`;
   view.innerHTML = `
     ${ro ? `<div class="card"><div class="hint">عرض فقط — إضافة مقاول أو معدة أو تغيير سعر بيتعمل من تبويب «إضافة سعر».</div></div>` : ''}
     ${ro ? '' : `<div class="card">
@@ -1200,7 +1206,7 @@ function renderContractorsList(ro) {
     </div>`}
     ${names.length > 6 ? `<div class="card" style="padding:12px"><div class="field"><label>بحث</label><input id="eqQ" value="${esc(S.eqQuery || '')}" placeholder="ابحث باسم المقاول"></div></div>` : ''}
     <div class="card"><h2>المقاولين <span class="pill" style="margin-inline-start:6px">${names.length}</span></h2>
-      ${shown.length ? shown.map(n => `<div class="rep" data-ct="${esc(n)}"><div class="seq">${cnt(n)}</div><div class="body"><div class="t">${esc(n)}</div><div class="m">${cnt(n)} معدة</div></div><span style="color:var(--muted)">‹</span></div>`).join('') : `<div class="empty">${names.length ? 'مفيش نتايج.' : 'لسه مفيش مقاولين. ضيف أول مقاول من فوق.'}</div>`}
+      ${rows}
     </div>`;
   if ($('#ctAdd')) $('#ctAdd').onclick = async () => { const nm = $('#ctN').value.trim(); try { await api.ctAdd(nm); toast('اتضاف المقاول'); S.eqView = nm; renderEquip(); } catch (e) { toast(e.message || 'مشكلة'); } };
   if ($('#eqQ')) $('#eqQ').oninput = (e) => { S.eqQuery = e.target.value; const pos = e.target.selectionStart; renderContractorsList(); const el = $('#eqQ'); el.focus(); el.setSelectionRange(pos, pos); };
