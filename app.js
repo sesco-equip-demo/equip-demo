@@ -2273,6 +2273,9 @@ function renderClose() {
   const live = reps.filter(r => r.status !== 'canceled');
   const unconf = live.filter(r => r.status !== 'confirmed').length;
   const sts = statementsFor(m);
+  const closingsM = (S.weeks == null ? [] : (S.closings || [])).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
+  const clNetOf = (cl) => { const stt = statementsIn(cl.list).find(s => s.name === cl.contractor); return stt ? Math.round(stt.net) : 0; };
+  const clLine = (cl) => `<div class="rep" data-clm="${cl.id}" style="margin-inline-start:16px;background:var(--bg)"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} · كشف مقفول ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(clNetOf(cl))} ج</div></div><span style="color:var(--muted)">‹</span></div>`;
   const stmQ = (S.stmQuery || '').trim().toLowerCase();
   const shownSts = sts.filter(st => !stmQ || st.name.toLowerCase().includes(stmQ));
   view.innerHTML = `
@@ -2302,7 +2305,7 @@ function renderClose() {
       <h2><span class="n">١</span> كشوف المقاولين</h2>
       ${sts.length > 1 ? `<div class="field" style="margin-bottom:8px"><input id="stmQ" value="${esc(S.stmQuery || '')}" placeholder="فلتر باسم المقاول…"></div>` : ''}
       ${sts.length ? shownSts.map(st => { const rc = new Set(st.rows.map(x => x.seq)).size; return `<div class="rep" data-stm="${esc(st.name)}"><div class="seq" title="عدد التقارير">${rc}</div><div class="body"><div class="t">${esc(st.name)}</div>
-        <div class="m">${rc} تقرير · ${st.rows.length} معدة · عمل ${fmt(st.work)} س · خصم ${fmt(st.discH)} س / ${fmt(Math.round(st.discCash))} ج · <b>${fmt(Math.round(st.net))} ج</b>${st.unpriced ? ` · <span style="color:#b42318">⚠ ${st.unpriced} بدون سعر</span>` : ''}</div></div></div>`; }).join('') || '<div class="empty">مفيش مقاول بالاسم ده.</div>' : '<div class="empty">مفيش تقارير في الشهر ده.</div>'}
+        <div class="m">${rc} تقرير · ${st.rows.length} معدة · عمل ${fmt(st.work)} س · خصم ${fmt(st.discH)} س / ${fmt(Math.round(st.discCash))} ج · <b>${fmt(Math.round(st.net))} ج</b>${st.unpriced ? ` · <span style="color:#b42318">⚠ ${st.unpriced} بدون سعر</span>` : ''}</div></div></div>` + closingsM.filter(cl => cl.contractor === st.name).map(clLine).join(''); }).join('') || '<div class="empty">مفيش مقاول بالاسم ده.</div>' : '<div class="empty">مفيش تقارير في الشهر ده.</div>'}
       <div style="display:flex;gap:8px;margin-top:6px">
         <button class="btn gold small" id="clAll" ${sts.length ? '' : 'disabled'}>تحميل PDF للحسابات</button>
         <button class="btn small" id="clOps" ${live.length ? '' : 'disabled'}>PDF التشغيل (بدون أسعار)</button>
@@ -2323,6 +2326,7 @@ function renderClose() {
   $('#clMonth').onchange = (e) => { S.closeMonth = e.target.value; renderClose(); };
   if ($('#stmQ')) $('#stmQ').oninput = (e) => { S.stmQuery = e.target.value; const pos = e.target.selectionStart; renderClose(); const el = $('#stmQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $$('[data-stm]').forEach(n => n.onclick = () => { S.stmFrom = ''; S.stmTo = ''; renderStatements(m, n.dataset.stm); });
+  $$('[data-clm]').forEach(n => n.onclick = () => { S.clSel = +n.dataset.clm; S.closedCt = null; S.tab = 'closedst'; render(); window.scrollTo(0, 0); });
   if ($('#clOps')) $('#clOps').onclick = () => renderOpsMonth(m, true);
   if ($('#clAll')) $('#clAll').onclick = () => { S.stmFrom = ''; S.stmTo = ''; renderStatements(m); };
   if ($('#clCsv')) $('#clCsv').onclick = () => { const pool = live.filter(r => r.status !== 'rejected'); if (!pool.length) return toast('مفيش تقارير'); exportContractorsXlsx(pool, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`); toast('نزل إكسل كل المقاولين'); };
@@ -2443,7 +2447,7 @@ async function renderClosedStatements() {
   const reps = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
   if (S.clSel) {
     const cl = (S.closings || []).find(x => +x.id === +S.clSel);
-    const pool = cl ? reps.filter(r => r.closing && +r.closing.id === cl.id) : [];
+    const pool = cl ? (S.reports || []).filter(r => r.status !== 'canceled' && r.closing && +r.closing.id === cl.id) : [];
     if (cl && pool.length) {
       return renderCtPeriod({
         key: 'cl', name: cl.contractor, pool,
