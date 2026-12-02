@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { testLink, migrateAndVerify, loadLinkCfg, saveLinkCfg, loadLinkReport, saveLinkReport } from './dblink.js';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
+const verCache = {};
 const PUBLIC = path.join(__dir, '..', 'public');
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dir, '..', 'data');
@@ -81,6 +82,7 @@ const HAS_DEMO_ACCOUNTS = !!process.env.DEMO_ACCOUNTS;
 const SEED = HAS_DEMO_ACCOUNTS ? [] : [['codex2', 'admin']];
 const ROLES = ['admin', 'employee', 'ops', 'accounting'];
 const hashPw = (salt, pw) => crypto.scryptSync(pw, salt, 32).toString('hex');
+const hashPwAsync = (salt, pw) => new Promise((ok, no) => crypto.scrypt(pw, salt, 32, (e, k) => e ? no(e) : ok(k.toString('hex'))));
 const newSalt = () => crypto.randomBytes(12).toString('hex');
 const newCode = (u) => process.env.SETUP_SEED
   ? crypto.createHmac('sha256', process.env.SETUP_SEED).update(u).digest('hex').slice(0, 10).toUpperCase() // وضع الديمو: الأكواد ثابتة بعد أي إعادة تشغيل
@@ -155,7 +157,15 @@ function autoBackup() {
     if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(dumpAll()));
   } catch (e) { /* ignore */ }
 }
-const pushEvent = (type) => { autoBackup(); for (const c of clients) c.write(`data: ${type}\n\n`); };
+let dataVer = 0;
+const sendCached = (req, res, body) => {
+  const tag = '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 20) + '"';
+  if (req.headers['if-none-match'] === tag) { res.writeHead(304, { ETag: tag, 'Cache-Control': 'no-store' }); return res.end(); }
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ETag: tag }); res.end(body);
+};
+const listsFp = () => dataVer + '|' + db.prepare("SELECT (SELECT count(*) || ':' || COALESCE(max(updated_at),'') || ':' || COALESCE(sum(length(body) + length(COALESCE(status,''))),0) FROM reports) || '|' || (SELECT COALESCE(group_concat(month),'') FROM closed_months) || '|' || (SELECT COALESCE(group_concat(wk),'') FROM closed_weeks) || '|' || (SELECT COALESCE(group_concat(wk),'') FROM reopened_weeks) AS f").get().f + '|' + todayCairo();
+const repCache = new Map();
+const pushEvent = (type) => { dataVer++; autoBackup(); for (const c of clients) c.write(`data: ${type}\n\n`); };
 
 const closedSet = () => new Set(db.prepare('SELECT month FROM closed_months').all().map(x => x.month));
 const closedWeeksList = () => db.prepare('SELECT * FROM closed_weeks ORDER BY start DESC').all();
@@ -266,6 +276,7 @@ const reportOut = (row, role, closed, wks, rws) => {
 
 async function api(req, res, url) {
   const m = req.method, p = url.pathname;
+  if (p === '/api/version') { try { const h = crypto.createHash('sha1'); for (const n of ['index.html', 'app.js', 'styles.css']) { const f = path.join(PUBLIC, n); const st = fs.statSync(f); const k = n + st.mtimeMs + st.size; if (!verCache[n] || verCache[n].k !== k) verCache[n] = { k, h: crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex') }; h.update(verCache[n].h); } res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ v: h.digest('hex').slice(0, 12) })); } catch (e) { return json(res, 200, { v: '' }); } }
   if (p === '/api/health') return json(res, 200, { ok: true, time: new Date().toISOString() });
 
   if (p === '/api/login' && m === 'POST') {
@@ -277,7 +288,7 @@ async function api(req, res, url) {
     let ok = false;
     if (row && row.disabled) return json(res, 403, { error: 'الحساب ده متوقف، كلم المسؤول' });
     if (row) {
-      if (row.hash) ok = hashPw(row.salt, String(b.password || '')) === row.hash;
+      if (row.hash) ok = (await hashPwAsync(row.salt, String(b.password || ''))) === row.hash;
       else if (b.setupCode) {
         const code = String(b.setupCode || '').trim().toUpperCase();
         if (hashPw(row.setup_salt, code) === row.setup_hash) {
@@ -312,12 +323,12 @@ async function api(req, res, url) {
   if (p === '/api/equipment' && m === 'GET') {
     const money = canSeeMoney(ses.role);
     const list = db.prepare('SELECT * FROM equipment ORDER BY contractor, name').all().map(e => money ? e : { id: e.id, contractor: e.contractor, name: e.name, type: e.type, code: e.code });
-    return json(res, 200, list);
+    return sendCached(req, res, JSON.stringify(list));
   }
   if (p === '/api/contractors' && m === 'GET') {
     const names = new Set(db.prepare('SELECT name FROM contractors').all().map(x => x.name));
     db.prepare('SELECT DISTINCT contractor FROM equipment').all().forEach(x => names.add(x.contractor));
-    return json(res, 200, Array.from(names).sort());
+    return sendCached(req, res, JSON.stringify(Array.from(names).sort()));
   }
   if (p.startsWith('/api/contractors') && m !== 'GET') {
     if (!canSeeMoney(ses.role)) return json(res, 403, { error: 'مش مسموح' });
@@ -386,19 +397,27 @@ async function api(req, res, url) {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     const cs = closedSet();
     const months = db.prepare('SELECT * FROM closed_months ORDER BY month DESC').all();
-    const rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT 5000').all().map(x => reportOut(x, role, cs, closedWeeksList(), reopenedWeeksList())).filter(x => x.archived);
+    const cwl = closedWeeksList(), rwl = reopenedWeeksList();
+    const rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT 5000').all().map(x => reportOut(x, role, cs, cwl, rwl)).filter(x => x.archived);
     return json(res, 200, { months, reports: rows });
   }
   if (p === '/api/reports' && m === 'GET') {
+    const wantAll0 = new URL(req.url, 'http://x').searchParams.get('all') === '1' && canSeeMoney(role);
+    const ck = role + '|' + (role === 'employee' ? ses.username : '') + '|' + (wantAll0 ? 1 : 0), fp = listsFp();
+    const hit = repCache.get(ck);
+    if (hit && hit.fp === fp) return sendCached(req, res, hit.body);
     const cs = closedSet();
-    const ws = closedWeeksList();
+    const ws = closedWeeksList(), rws = reopenedWeeksList();
     const wantAll = new URL(req.url, 'http://x').searchParams.get('all') === '1' && canSeeMoney(role);
-    let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs, ws, reopenedWeeksList()));
+    let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs, ws, rws));
     if (!wantAll && role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived && (canSeeMoney(role) || !x.weekClosed));
     rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
     if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && ((!x.archived && !x.opsMonthClosed && !x.weekClosed) || x.status === 'dup_returned'));
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
-    return json(res, 200, rows);
+    const body = JSON.stringify(rows);
+    if (repCache.size > 300) repCache.clear();
+    repCache.set(ck, { fp, body });
+    return sendCached(req, res, body);
   }
   if (p === '/api/seq' && m === 'POST') {
     if (role !== 'employee' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
@@ -802,7 +821,7 @@ async function api(req, res, url) {
   }
   if (p === '/api/prices' && m === 'GET') {
     if (!canSeeMoney(role)) return json(res, 200, {});
-    const o = {}; for (const r of db.prepare('SELECT * FROM prices').all()) o[r.type] = JSON.parse(r.body); return json(res, 200, o);
+    const o = {}; for (const r of db.prepare('SELECT * FROM prices').all()) o[r.type] = JSON.parse(r.body); return sendCached(req, res, JSON.stringify(o));
   }
   if ((mm = p.match(/^\/api\/prices\/(.+)$/))) {
     if (!canEditPrices(role)) return json(res, 403, { error: 'مش مسموح' });
