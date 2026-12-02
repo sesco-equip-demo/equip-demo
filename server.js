@@ -185,12 +185,75 @@ function snapRates(body) {
     if (x.eqId) { const e = db.prepare('SELECT work, wait, wait_nd FROM equipment WHERE id=?').get(String(x.eqId)); if (e) x.rate = { work: e.work, wait: e.wait, waitND: e.wait_nd }; }
   }
 }
+const upLat = (s) => String(s ?? '').replace(/[a-z]/g, ch => ch.toUpperCase());
+function upReportBody(b) {
+  if (!b || typeof b !== 'object') return;
+  for (const k of ['place', 'client', 'cargo', 'supervisor', 'notes', 'rejectReason']) if (b[k] != null) b[k] = upLat(b[k]);
+  if (b.employee && b.employee.name != null) b.employee.name = upLat(b.employee.name);
+  for (const c of (b.contractors || [])) {
+    if (c.name != null) c.name = upLat(c.name);
+    for (const x of (c.rows || [])) for (const k of ['type', 'model', 'code', 'note']) if (x[k] != null) x[k] = upLat(x[k]);
+  }
+}
+/* اعتماد تقرير فيه مقاول/معدة مش مسجلين: تسجيلهم تلقائي بأسعار صفر (يظهروا «بدون سعر» للحسابات) */
+function autoRegisterFromReport(body, actor) {
+  const added = [];
+  const ctRows = db.prepare('SELECT name FROM contractors').all();
+  for (const c of (body.contractors || [])) {
+    const cn = upLat(String((c && c.name) || '').trim()); if (!cn) continue;
+    if (!ctRows.some(x => normName(x.name) === normName(cn))) {
+      db.prepare('INSERT OR IGNORE INTO contractors VALUES(?)').run(cn);
+      ctRows.push({ name: cn }); added.push('مقاول جديد: ' + cn);
+    }
+    const eqAll = db.prepare('SELECT id, contractor, name, code FROM equipment').all();
+    for (const x of (c.rows || [])) {
+      const t = upLat(String(x.type || '').trim()); if (!t) continue;
+      if (x.eqId && db.prepare('SELECT 1 FROM equipment WHERE id=?').get(String(x.eqId))) continue;
+      const nm = t + (String(x.model || '').trim() ? ' – ' + upLat(String(x.model).trim()) : '');
+      const code = String(x.code || '').trim();
+      const dup = eqAll.find(e => {
+        if (normName(e.contractor) !== normName(cn)) return false;
+        const ec = nzCode(e.code), xc = nzCode(code);
+        if (ec && xc) return ec === xc;
+        return normName(e.name) === normName(nm);
+      });
+      if (dup) continue;
+      const id = 'e' + crypto.randomBytes(6).toString('hex');
+      db.prepare('INSERT INTO equipment(id, contractor, name, type, code, work, wait, wait_nd, created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, cn, nm, t, code, 0, 0, 0, new Date().toISOString());
+      eqAll.push({ id, contractor: cn, name: nm, code });
+      added.push('معدة جديدة: ' + cn + '/' + nm + (code ? ' (' + code + ')' : ''));
+    }
+  }
+  if (added.length) { audit(actor, 'auto.register', added.join(' | ')); pushEvent('prices'); }
+  return added;
+}
+/* ترقية لمرة واحدة: توحيد تخزين الحروف اللاتينية كابيتال في البيانات الموجودة */
+if (!db.prepare("SELECT v FROM meta WHERE k='upperLat_v1'").get()) {
+  let nR = 0, nE = 0, nC = 0;
+  for (const row of db.prepare('SELECT id, body FROM reports').all()) {
+    const b = JSON.parse(row.body); const before = JSON.stringify(b);
+    upReportBody(b);
+    if (JSON.stringify(b) !== before) { db.prepare('UPDATE reports SET body=? WHERE id=?').run(JSON.stringify(b), row.id); nR++; }
+  }
+  for (const e of db.prepare('SELECT id, contractor, name, type, code FROM equipment').all()) {
+    const u = { contractor: upLat(e.contractor), name: upLat(e.name), type: upLat(e.type), code: upLat(e.code) };
+    if (u.contractor !== e.contractor || u.name !== e.name || u.type !== e.type || u.code !== e.code) {
+      db.prepare('UPDATE equipment SET contractor=?, name=?, type=?, code=? WHERE id=?').run(u.contractor, u.name, u.type, u.code, e.id); nE++;
+    }
+  }
+  for (const c of db.prepare('SELECT name FROM contractors').all()) {
+    const u = upLat(c.name);
+    if (u !== c.name) { db.prepare('UPDATE contractors SET name=? WHERE name=?').run(u, c.name); nC++; }
+  }
+  db.prepare("INSERT INTO meta(k,v) VALUES('upperLat_v1',?)").run(new Date().toISOString());
+  audit('system', 'migrate.upperLat', 'reports:' + nR + ' equipment:' + nE + ' contractors:' + nC);
+}
 const reportOut = (row, role, closed, wks, rws) => {
   const r = JSON.parse(row.body);
   r.id = row.id; r.seq = row.seq; r.status = row.status; r.createdAt = row.created_at;
   r.archived = (closed || closedSet()).has(monthOf(r.date));
   const w = r.date ? weekOfCairo(r.date) : null;
-  let wc = w ? w.end < todayCairo() : false;
+  let wc = false; // مفيش تقفيل أسبوعي تلقائي: الأسبوع يتقفل يدوي بس
   if (w) {
     if ((wks || closedWeeksList()).find(x => x.wk === w.start)) wc = true;
     if ((rws || reopenedWeeksList()).find(x => x.wk === w.start)) wc = false;
@@ -257,16 +320,16 @@ async function api(req, res, url) {
   if (p.startsWith('/api/contractors') && m !== 'GET') {
     if (!canSeeMoney(ses.role)) return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
-    const n = String(b.name || '').trim().slice(0, 80);
+    const n = upLat(String(b.name || '').trim().slice(0, 80));
     if (p === '/api/contractors' && m === 'POST') {
       if (!n) return json(res, 400, { error: 'اكتب اسم المقاول' });
-      if (db.prepare('SELECT 1 FROM contractors WHERE name=?').get(n)) return json(res, 409, { error: 'المقاول ده موجود' });
+      if (db.prepare('SELECT name FROM contractors').all().some(x => normName(x.name) === normName(n))) return json(res, 409, { error: 'المقاول ده موجود' });
       db.prepare('INSERT INTO contractors VALUES(?)').run(n); audit(ses.username, 'contractor.add', n); pushEvent('prices'); return json(res, 200, { ok: true });
     }
     if (p === '/api/contractors/rename' && m === 'POST') {
-      const to = String(b.to || '').trim().slice(0, 80);
+      const to = upLat(String(b.to || '').trim().slice(0, 80));
       if (!n || !to) return json(res, 400, { error: 'اكتب الاسم الجديد' });
-      if (to !== n && db.prepare('SELECT 1 FROM contractors WHERE name=?').get(to)) return json(res, 409, { error: 'الاسم ده موجود' });
+      if (normName(to) !== normName(n) && db.prepare('SELECT name FROM contractors').all().some(x => normName(x.name) === normName(to))) return json(res, 409, { error: 'الاسم ده موجود' });
       db.prepare('INSERT OR IGNORE INTO contractors VALUES(?)').run(to); db.prepare('UPDATE equipment SET contractor=? WHERE contractor=?').run(to, n);
       if (to !== n) db.prepare('DELETE FROM contractors WHERE name=?').run(n);
       audit(ses.username, 'contractor.rename', n + '>' + to); pushEvent('prices'); return json(res, 200, { ok: true });
@@ -281,9 +344,9 @@ async function api(req, res, url) {
     if (!canSeeMoney(ses.role)) return json(res, 403, { error: 'مش مسموح' });
     if (m === 'DELETE') { db.prepare('DELETE FROM equipment WHERE id=?').run(em[1]); audit(ses.username, 'equipment.del', em[1]); pushEvent('prices'); return json(res, 200, { ok: true }); }
     const b = await readBody(req);
-    const f = { contractor: String(b.contractor || '').trim().slice(0, 80), name: String(b.name || '').trim().slice(0, 80), type: String(b.type || '').trim().slice(0, 80), code: String(b.code || '').trim().slice(0, 20), work: Math.max(0, Number(b.work) || 0), wait: Math.max(0, Number(b.wait) || 0), waitND: Math.max(0, Number(b.waitND) || 0) };
+    const f = { contractor: upLat(String(b.contractor || '').trim().slice(0, 80)), name: upLat(String(b.name || '').trim().slice(0, 80)), type: upLat(String(b.type || '').trim().slice(0, 80)), code: upLat(String(b.code || '').trim().slice(0, 20)), work: Math.max(0, Number(b.work) || 0), wait: Math.max(0, Number(b.wait) || 0), waitND: Math.max(0, Number(b.waitND) || 0) };
     if (!f.contractor || !f.name) return json(res, 400, { error: 'اكتب اسم المقاول واسم المعدة' });
-    const dup = db.prepare('SELECT id, name, code FROM equipment WHERE contractor=?').all(f.contractor).find(x => {
+    const dup = db.prepare('SELECT id, name, code, contractor FROM equipment').all().filter(x => normName(x.contractor) === normName(f.contractor)).find(x => {
       const xc = nzCode(x.code), fc = nzCode(f.code);
       if (xc && fc) return xc === fc;
       return normName(x.name) === normName(f.name);
@@ -358,7 +421,7 @@ async function api(req, res, url) {
     if (rowsIn.some(r => rowFilled(r) && !String(r.code ?? '').trim())) return json(res, 400, { error: 'كود المعدة مطلوب (اكتب 0 لو مفيش كود)' });
     if (closedSet().has(monthOf(b.date))) return json(res, 409, { error: 'الشهر ده اتقفل. غيّر التاريخ أو اطلب من المسؤول يعيد فتحه.' });
     const id = 'r' + crypto.randomBytes(8).toString('hex'), now = new Date().toISOString();
-    const body = { ...b }; delete body.id; delete body.createdAt; body.createdBy = ses.username; snapRates(body);
+    const body = { ...b }; delete body.id; delete body.createdAt; body.createdBy = ses.username; snapRates(body); upReportBody(body);
     try { db.prepare('INSERT INTO reports VALUES(?,?,?,?,?,?)').run(id, b.seq, role === 'employee' ? 'draft' : 'submitted', JSON.stringify(body), now, now); }
     catch (e) { return json(res, 409, { error: 'الرقم ده موجود' }); }
     audit(ses.username, 'report.create', b.seq); pushEvent('reports'); return json(res, 200, { id });
@@ -393,7 +456,9 @@ async function api(req, res, url) {
     if (!allowed) return json(res, 403, { error: 'مش مسموح' });
     const body = { ...oldBody, ...b, ...extra }; if (b.contractors) snapRates(body); delete body.status; delete body.id; delete body.seq; delete body.archived; delete body.createdAt;
     if (body.rejectReason === undefined || (newStatus !== 'rejected' && role !== 'admin')) { if (newStatus === 'submitted') delete body.rejectReason; }
+    upReportBody(body);
     db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run(newStatus, JSON.stringify(body), new Date().toISOString(), row.id);
+    if (newStatus === 'confirmed' && row.status !== 'confirmed') { try { autoRegisterFromReport(body, ses.username); } catch (e) {} }
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
 
@@ -504,8 +569,9 @@ async function api(req, res, url) {
     if (role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
     let n = 0; const now = new Date().toISOString();
     for (const row of db.prepare("SELECT * FROM reports WHERE status='submitted'").all()) {
-      const body = JSON.parse(row.body); delete body.rejectReason;
+      const body = JSON.parse(row.body); delete body.rejectReason; upReportBody(body);
       db.prepare("UPDATE reports SET status='confirmed', body=?, updated_at=? WHERE id=?").run(JSON.stringify(body), now, row.id); n++;
+      try { autoRegisterFromReport(body, ses.username); } catch (e) {}
     }
     audit(ses.username, 'approve.all', n); pushEvent('reports'); return json(res, 200, { ok: true, approved: n });
   }
@@ -635,7 +701,7 @@ async function api(req, res, url) {
   }
   if ((mm = p.match(/^\/api\/prices\/(.+)$/))) {
     if (!canEditPrices(role)) return json(res, 403, { error: 'مش مسموح' });
-    const t = decodeURIComponent(mm[1]);
+    const t = upLat(decodeURIComponent(mm[1]));
     if (m === 'PUT') { const b = await readBody(req); db.prepare('INSERT INTO prices VALUES(?,?) ON CONFLICT(type) DO UPDATE SET body=excluded.body').run(t, JSON.stringify(b)); audit(ses.username, 'price.set', t); pushEvent('prices'); return json(res, 200, { ok: true }); }
     if (m === 'DELETE') { db.prepare('DELETE FROM prices WHERE type=?').run(t); audit(ses.username, 'price.del', t); pushEvent('prices'); return json(res, 200, { ok: true }); }
   }
@@ -779,7 +845,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
-    if (url.pathname === '/manifest.json') return void (res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' }), res.end(JSON.stringify({ name: 'تقارير المعدات', short_name: 'تقارير المعدات', description: 'سيسكو ترانس: تقارير المعدات', start_url: '/', scope: '/', display: 'standalone', lang: 'ar', dir: 'rtl', background_color: '#ffffff', theme_color: '#0d2b45', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' }] })));
+    if (url.pathname === '/manifest.json') { const APP_NAMES = { admin: 'المسؤول', employee: 'الموظف', ops: 'التشغيل', accounting: 'الحسابات' }; const mses = sessionOf(req); const appName = (mses && APP_NAMES[mses.role]) || 'تقارير المعدات'; return void (res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' }), res.end(JSON.stringify({ name: appName, short_name: appName, description: 'سيسكو ترانس: تقارير المعدات', start_url: '/', scope: '/', display: 'standalone', lang: 'ar', dir: 'rtl', background_color: '#ffffff', theme_color: '#0d2b45', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' }] }))); }
     if (url.pathname === '/sw.js') return void (res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }), res.end("self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));self.addEventListener('fetch',()=>{});"));
     if (APP_ICONS[url.pathname]) return void (res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }), res.end(APP_ICONS[url.pathname]));
     let f = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
