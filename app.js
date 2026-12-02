@@ -741,7 +741,7 @@ function renderDupInList() {
       const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
       return `<div class="card"><h2>${esc(g[0].eq)} · ${fmtDate(g[0].r.date)} · ${shiftLabel(g[0].r)} · ${esc(g[0].r.place || '')}</h2>
         <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة</p>
-        ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد التقرير</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div></div>`).join('')}
+        ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد ده</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف</button></div></div>`).join('')}
         <button class="btn small" data-dupret="${g.map(z => z.r.id).join(',')}" ${returned ? 'disabled' : ''} style="width:100%;margin-top:6px">${returned ? 'اترجعت للموظف ✓ مستني اختياره' : 'رجّع المجموعة للموظف يختار الصحيح'}</button>
       </div>`; }).join('') : '<div class="card"><div class="empty">مفيش تقارير مكررة هنا. 👌</div></div>'}
   `;
@@ -751,12 +751,12 @@ function renderDupInList() {
   $$('[data-rep]').forEach(n => n.onclick = (e) => { if (e.target.closest('button')) return; openReport(n.dataset.rep); });
   $$('[data-dupkeep]').forEach(b => b.onclick = (e) => {
     e.stopPropagation();
-    const ids = [b.dataset.dupkeep];
+    const ids = b.dataset.grp.split(',');
     const keep = S.reports.find(x => x.id === b.dataset.dupkeep);
-    modal(`<h3>اعتماد التقرير رقم ${fmtSeq(keep ? keep.seq : 0)}</h3><p class="hint">التقرير ده بس هيتعتمد. باقي تقارير المجموعة مش هيتغيروا، وتقدر تحذف أي واحد منهم بنفسك. الحركة هتتسجل باسمك. متأكد؟</p>
-      <div class="acts" style="margin-top:10px"><button class="btn small gold" id="dkGo">أيوه، اعتمد التقرير</button><button class="btn small ghost" onclick="__closeModal()">إلغاء</button></div>`);
+    modal(`<h3>اعتماد تقرير رقم ${fmtSeq(keep ? keep.seq : 0)}</h3><p class="hint">التقرير ده هيتعتمد، وباقي ${ids.length - 1} تقرير في المجموعة هيتحذفوا ويتشالوا من التقفيل والحسابات، وكل حركة هتتسجل باسمك. متأكد؟</p>
+      <div class="acts" style="margin-top:10px"><button class="btn small gold" id="dkGo">أيوه، اعتمد واحذف الباقي</button><button class="btn small ghost" onclick="__closeModal()">إلغاء</button></div>`);
     $('#dkGo').onclick = async () => {
-      try { await api.call('POST', '/api/dup-action', { action: 'keep', ids, keepId: b.dataset.dupkeep }); closeModal(); toast('اتعتمد التقرير'); await api.refresh(); renderDupInList(); }
+      try { await api.call('POST', '/api/dup-action', { action: 'keep', ids, keepId: b.dataset.dupkeep }); closeModal(); toast('اتعتمد الصحيح واتحذف الباقي'); await api.refresh(); renderDupInList(); }
       catch (err) { toast(err.message || 'حصل خطأ'); }
     };
   });
