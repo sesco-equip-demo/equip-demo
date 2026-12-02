@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, action TEXT, target TEXT);
 CREATE TABLE IF NOT EXISTS errors(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, kind TEXT, msg TEXT);
 `);
+try { db.prepare('SELECT kind FROM closings LIMIT 1').get(); } catch (e) { db.exec('ALTER TABLE closings ADD COLUMN kind TEXT'); }
 try { db.exec('ALTER TABLE equipment ADD COLUMN wait_nd REAL DEFAULT 0'); } catch (e) { /* column exists */ }
 /* ترحيل لمرة واحدة: الأيام المقفولة بالزرار القديم كانت بتاخد تاريخ التقفيل. نرجّع كل تقرير لتاريخ بداية ورديته. */
 try {
@@ -436,7 +437,17 @@ async function api(req, res, url) {
     let allowed = false, newStatus = b.status || row.status, extra = {};
     const oldBody = JSON.parse(row.body);
     if (role === 'admin') allowed = true;
+    else if (role === 'accounting') {
+      if (row.status === 'canceled' && b.status === 'submitted' && onlyKeys('status')) {
+        if (closedSet().has(monthOf(oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل. اطلب من المسؤول يعيد فتحه الأول.' });
+        allowed = true;
+      }
+    }
     else if (role === 'ops') {
+      if (row.status === 'canceled' && b.status === 'submitted' && onlyKeys('status')) {
+        if (closedSet().has(monthOf(oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل. اطلب من المسؤول يعيد فتحه الأول.' });
+        allowed = true;
+      }
       if (row.status === 'submitted' && b.status === 'confirmed' && onlyKeys('status')) allowed = true;
       if (row.status === 'submitted' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
         if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; }
@@ -454,11 +465,15 @@ async function api(req, res, url) {
       }
     }
     if (!allowed) return json(res, 403, { error: 'مش مسموح' });
+    if (newStatus === 'submitted' && row.status === 'canceled') { extra.reactivated = { by: ses.username, at: new Date().toISOString() }; extra.rejectReason = undefined; }
+    if (newStatus === 'canceled' && row.status !== 'canceled' && !oldBody.del) extra.del = { by: ses.username, at: new Date().toISOString(), reason: 'manual' };
     const body = { ...oldBody, ...b, ...extra }; if (b.contractors) snapRates(body); delete body.status; delete body.id; delete body.seq; delete body.archived; delete body.createdAt;
     if (body.rejectReason === undefined || (newStatus !== 'rejected' && role !== 'admin')) { if (newStatus === 'submitted') delete body.rejectReason; }
     upReportBody(body);
     db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run(newStatus, JSON.stringify(body), new Date().toISOString(), row.id);
     if (newStatus === 'confirmed' && row.status !== 'confirmed') { try { autoRegisterFromReport(body, ses.username); } catch (e) {} }
+    if (newStatus === 'submitted' && row.status === 'canceled') audit(ses.username, 'report.reactivate', row.seq);
+    if (newStatus === 'canceled' && row.status !== 'canceled') audit(ses.username, 'report.cancel', row.seq);
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
 
@@ -619,16 +634,17 @@ async function api(req, res, url) {
     if (open) return json(res, 409, { error: `فيه ${open} تقرير للمقاول ده لسه غير معتمد. اعتمدهم الأول وبعدها قفّل كشفه.`, open });
     const dates = rows.map(x => String(x.body.date || '')).sort();
     const now = new Date().toISOString();
-    const info = db.prepare('INSERT INTO closings(contractor, from_date, to_date, count, closed_by, closed_at) VALUES(?,?,?,?,?,?)')
-      .run(nm, dates[0], dates[dates.length - 1], rows.length, ses.username, now);
+    const kind = b.kind === 'monthly' ? 'monthly' : 'weekly';
+    const info = db.prepare('INSERT INTO closings(contractor, from_date, to_date, count, closed_by, closed_at, kind) VALUES(?,?,?,?,?,?,?)')
+      .run(nm, dates[0], dates[dates.length - 1], rows.length, ses.username, now, kind);
     const cid = Number(info.lastInsertRowid);
     const no = 'CL-' + String(cid).padStart(4, '0');
     for (const x of rows) {
-      x.body.closing = { id: cid, no, by: ses.username, at: now };
+      x.body.closing = { id: cid, no, by: ses.username, at: now, kind };
       db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(x.body), now, x.row.id);
     }
-    audit(ses.username, 'contractor.close', no + ':' + rows.length); pushEvent('reports');
-    return json(res, 200, { ok: true, id: cid, no, count: rows.length });
+    audit(ses.username, 'contractor.close', no + ':' + kind + ':' + rows.length); pushEvent('reports');
+    return json(res, 200, { ok: true, id: cid, no, kind, count: rows.length });
   }
   if (p === '/api/reopen-closing' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
