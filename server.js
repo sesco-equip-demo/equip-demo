@@ -111,7 +111,7 @@ if (process.env.DEMO_SEED === '1' && db.prepare('SELECT COUNT(*) c FROM reports'
   const mk = (seq, st, shift) => ({ date: new Date().toISOString().slice(0, 10), shift, place: 'تجريبي – رصيف', client: 'تجريبي – عميل', cargo: 'تجريبي', supervisor: 'تجريبي', notes: 'بيانات تجريبية للعرض فقط', employee: { name: 'أحمد', phone: '' }, contractors: [{ name: 'محمد توفيق', rows: [{ eqId: 'demoeq1', type: 'حفار', model: 'حفار 1', rate: { work: 500, wait: 250 }, code: '1', start: '08:00', end: '18:00', stop: '1', work: 9, wait: '1', discH: '0', discCash: '0', note: '' }] }], createdBy: 'demo-seed' });
   [[1, 'submitted', 'day'], [2, 'confirmed', 'night'], [3, 'submitted', 'day']].forEach(([s, st, sh]) => { const n = new Date().toISOString(); db.prepare('INSERT INTO reports VALUES(?,?,?,?,?,?)').run('demo' + s, s, st, JSON.stringify(mk(s, st, sh)), n, n); });
   db.prepare('INSERT OR IGNORE INTO contractors VALUES(?)').run('محمد توفيق');
-  [['demoeq1', 'حفار 1', 'حفار', '1', 500, 250], ['demoeq2', 'لودر 1', 'لودر', '2', 450, 225]].forEach(([id, n, t, c, w, wt]) => db.prepare('INSERT OR IGNORE INTO equipment VALUES(?,?,?,?,?,?,?,?)').run(id, 'محمد توفيق', n, t, c, w, wt, new Date().toISOString()));
+  [['demoeq1', 'حفار 1', 'حفار', '1', 500, 250], ['demoeq2', 'لودر 1', 'لودر', '2', 450, 225]].forEach(([id, n, t, c, w, wt]) => db.prepare('INSERT OR IGNORE INTO equipment(id, contractor, name, type, code, work, wait, created_at) VALUES(?,?,?,?,?,?,?,?)').run(id, 'محمد توفيق', n, t, c, w, wt, new Date().toISOString()));
   db.prepare("INSERT INTO meta(k,v) VALUES('counter','3') ON CONFLICT(k) DO UPDATE SET v='3'").run();
 }
 
@@ -707,12 +707,14 @@ async function api(req, res, url) {
       }
     }
     if (p === '/api/reset' && m === 'POST') {
+      if (ses.role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
       const b = await readBody(req);
       if (b.confirm !== 'مسح') return json(res, 400, { error: 'اكتب كلمة التأكيد' });
       db.exec("DELETE FROM reports; DELETE FROM prices; DELETE FROM equipment; DELETE FROM contractors; DELETE FROM errors; DELETE FROM meta WHERE k='counter';");
       audit(ses.username, 'reset', 'all demo data'); pushEvent('reports'); pushEvent('prices'); return json(res, 200, { ok: true });
     }
     if (p === '/api/clear-reports' && m === 'POST') {
+      if (ses.role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
       const b = await readBody(req);
       if (b.confirm !== 'مسح') return json(res, 400, { error: 'اكتب كلمة التأكيد' });
       const n = db.prepare('SELECT COUNT(*) c FROM reports').get().c;
@@ -730,9 +732,11 @@ async function api(req, res, url) {
         load: os.loadavg(), diskFreeMB: disk ? Math.round(disk.bavail * disk.bsize / 1048576) : null, diskTotalMB: disk ? Math.round(disk.blocks * disk.bsize / 1048576) : null, node: process.version });
     }
     if (p === '/api/backups' && m === 'GET') {
+      if (ses.role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
       try { return json(res, 200, fs.readdirSync(BK_DIR).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort().reverse()); } catch (e) { return json(res, 200, []); }
     }
     if (p === '/api/backup-file' && m === 'GET') {
+      if (ses.role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
       const day = new URL(req.url, 'http://x').searchParams.get('day') || '';
       const f = path.join(BK_DIR, String(day).replace(/[^\d-]/g, '') + '.json');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !fs.existsSync(f)) return json(res, 404, { error: 'مش موجود' });
@@ -741,11 +745,13 @@ async function api(req, res, url) {
       return fs.createReadStream(f).pipe(res);
     }
     if (p === '/api/backup' && m === 'GET') {
-      const reports = db.prepare('SELECT * FROM reports ORDER BY seq').all().map(reportOut);
+      if (ses.role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
+      const reports = db.prepare('SELECT * FROM reports ORDER BY seq').all().map(x => reportOut(x));
       const prices = {}; for (const r of db.prepare('SELECT * FROM prices').all()) prices[r.type] = JSON.parse(r.body);
       audit(ses.username, 'backup', ''); return json(res, 200, { exportedAt: new Date().toISOString(), counter: parseInt(db.prepare("SELECT v FROM meta WHERE k='counter'").get()?.v || '0', 10), reports, prices, equipment: db.prepare('SELECT * FROM equipment').all(), contractors: db.prepare('SELECT name FROM contractors').all().map(x => x.name) });
     }
     if (p === '/api/restore' && m === 'POST') {
+      if (ses.role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
       const b = await readBody(req); let added = 0;
       for (const r of (b.reports || [])) {
         if (typeof r.seq !== 'number' || db.prepare('SELECT 1 FROM reports WHERE seq=?').get(r.seq)) continue;
