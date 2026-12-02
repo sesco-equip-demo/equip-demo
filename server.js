@@ -646,11 +646,65 @@ async function api(req, res, url) {
     audit(ses.username, 'contractor.close', no + ':' + kind + ':' + rows.length); pushEvent('reports');
     return json(res, 200, { ok: true, id: cid, no, kind, count: rows.length });
   }
+  if (p === '/api/nd-close' && m === 'POST') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    const b = await readBody(req);
+    const nm = String(b.contractor || '').trim(), mo = String(b.month || '');
+    const target = normName(nm);
+    if (!target || !/^\d{4}-\d{2}$/.test(mo)) return json(res, 400, { error: 'بيانات ناقصة' });
+    if (closedSet().has(mo)) return json(res, 409, { error: 'الشهر ده اتقفل واتأرشف. افتح الشهر الأول وبعدها قفّل كشف بدون سائق.' });
+    const isND = (row) => !!row.noDriver || /بدون\s*سائق/.test(String(row.note || ''));
+    const now = new Date().toISOString();
+    const hits = [];
+    for (const x of db.prepare('SELECT * FROM reports').all()) {
+      const body = JSON.parse(x.body);
+      if (x.status !== 'confirmed' || monthOf(body.date) !== mo) continue;
+      let n = 0;
+      for (const c of (body.contractors || [])) {
+        if (normName((c && c.name) || '') !== target) continue;
+        for (const row of (c.rows || [])) { if (isND(row) && !row.ndClosed) n++; }
+      }
+      if (n) hits.push({ row: x, body });
+    }
+    if (!hits.length) return json(res, 404, { error: 'مفيش بنود بدون سائق مفتوحة للمقاول ده في الشهر ده' });
+    const dates = hits.map(h => String(h.body.date || '')).sort();
+    const info = db.prepare('INSERT INTO closings(contractor, from_date, to_date, count, closed_by, closed_at, kind) VALUES(?,?,?,?,?,?,?)')
+      .run(nm, dates[0], dates[dates.length - 1], hits.length, ses.username, now, 'nd');
+    const cid = Number(info.lastInsertRowid);
+    const no = 'CL-' + String(cid).padStart(4, '0');
+    for (const h of hits) {
+      for (const c of (h.body.contractors || [])) {
+        if (normName((c && c.name) || '') !== target) continue;
+        for (const row of (c.rows || [])) { if (isND(row) && !row.ndClosed) row.ndClosed = { id: cid, no, by: ses.username, at: now }; }
+      }
+      db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(h.body), now, h.row.id);
+    }
+    audit(ses.username, 'contractor.ndclose', no + ':' + nm + ':' + mo + ':' + hits.length); pushEvent('reports');
+    return json(res, 200, { ok: true, id: cid, no, kind: 'nd', count: hits.length });
+  }
   if (p === '/api/reopen-closing' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
     const cid = +b.id || 0;
-    if (!db.prepare('SELECT 1 FROM closings WHERE id=?').get(cid)) return json(res, 404, { error: 'القفل ده مش موجود' });
+    const clRow = db.prepare('SELECT * FROM closings WHERE id=?').get(cid);
+    if (!clRow) return json(res, 404, { error: 'القفل ده مش موجود' });
+    if (clRow.kind === 'nd') {
+      const closedM = closedSet();
+      let n = 0;
+      for (const x of db.prepare('SELECT * FROM reports').all()) {
+        const body = JSON.parse(x.body);
+        let touched = false;
+        for (const c of (body.contractors || [])) for (const row of (c.rows || [])) {
+          if (row.ndClosed && +row.ndClosed.id === cid) {
+            if (closedM.has(monthOf(body.date))) return json(res, 409, { error: 'شهر التقارير اتقفل واتأرشف. افتح الشهر الأول وبعدها افتح القفل ده.' });
+            delete row.ndClosed; touched = true;
+          }
+        }
+        if (touched) { db.prepare('UPDATE reports SET body=?, updated_at=? WHERE id=?').run(JSON.stringify(body), new Date().toISOString(), x.id); n++; }
+      }
+      db.prepare('DELETE FROM closings WHERE id=?').run(cid);
+      audit(ses.username, 'contractor.ndreopen', cid + ':' + n); pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+    }
     const closed = closedSet();
     let n = 0;
     for (const x of db.prepare('SELECT * FROM reports').all()) {
