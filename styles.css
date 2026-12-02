@@ -352,17 +352,19 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
   .sheet thead{display:table-header-group}
   .sheet .pgtag th{background:#fff;border:1px solid #333;text-align:start}
   /* كشف المقاول (11 عمود) */
-  .sheet table.stm th:nth-child(1),.sheet table.stm td:nth-child(1){width:7%}
-  .sheet table.stm th:nth-child(2),.sheet table.stm td:nth-child(2){width:7.5%}
-  .sheet table.stm th:nth-child(3),.sheet table.stm td:nth-child(3){width:11%}
-  .sheet table.stm th:nth-child(4),.sheet table.stm td:nth-child(4){width:13%}
-  .sheet table.stm th:nth-child(5),.sheet table.stm td:nth-child(5){width:6%}
-  .sheet table.stm th:nth-child(6),.sheet table.stm td:nth-child(6){width:9%}
+  .sheet table.stm th:nth-child(1),.sheet table.stm td:nth-child(1){width:6.5%}
+  .sheet table.stm th:nth-child(2),.sheet table.stm td:nth-child(2){width:6.5%}
+  .sheet table.stm th:nth-child(3),.sheet table.stm td:nth-child(3){width:10%}
+  .sheet table.stm th:nth-child(4),.sheet table.stm td:nth-child(4){width:11%}
+  .sheet table.stm th:nth-child(5),.sheet table.stm td:nth-child(5){width:5%}
+  .sheet table.stm th:nth-child(6),.sheet table.stm td:nth-child(6){width:7.5%}
   .sheet table.stm th:nth-child(7),.sheet table.stm td:nth-child(7){width:7%}
-  .sheet table.stm th:nth-child(8),.sheet table.stm td:nth-child(8){width:8%}
-  .sheet table.stm th:nth-child(9),.sheet table.stm td:nth-child(9){width:9%}
-  .sheet table.stm th:nth-child(10),.sheet table.stm td:nth-child(10){width:8.5%}
-  .sheet table.stm th:nth-child(11),.sheet table.stm td:nth-child(11){width:14%}
+  .sheet table.stm th:nth-child(8),.sheet table.stm td:nth-child(8){width:7%}
+  .sheet table.stm th:nth-child(9),.sheet table.stm td:nth-child(9){width:7.5%}
+  .sheet table.stm th:nth-child(10),.sheet table.stm td:nth-child(10){width:7.5%}
+  .sheet table.stm th:nth-child(11),.sheet table.stm td:nth-child(11){width:8%}
+  .sheet table.stm th:nth-child(12),.sheet table.stm td:nth-child(12){width:7.5%}
+  .sheet table.stm th:nth-child(13),.sheet table.stm td:nth-child(13){width:9%}
   /* تقرير التشغيل بدون أسعار (10 أعمدة) */
   .sheet table:not(.acc):not(.stm) th:nth-child(1),.sheet table:not(.acc):not(.stm) td:nth-child(1){width:4%}
   .sheet table:not(.acc):not(.stm) th:nth-child(2),.sheet table:not(.acc):not(.stm) td:nth-child(2){width:16%}
@@ -376,18 +378,19 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
   .sheet table:not(.acc):not(.stm) th:nth-child(10),.sheet table:not(.acc):not(.stm) td:nth-child(10){width:18%}
   /* تقرير الحسابات (13 عمود) */
   .sheet table.acc th:nth-child(1),.sheet table.acc td:nth-child(1){width:3.5%}
-  .sheet table.acc th:nth-child(2),.sheet table.acc td:nth-child(2){width:12%}
-  .sheet table.acc th:nth-child(3),.sheet table.acc td:nth-child(3){width:7%}
-  .sheet table.acc th:nth-child(4),.sheet table.acc td:nth-child(4){width:6.5%}
-  .sheet table.acc th:nth-child(5),.sheet table.acc td:nth-child(5){width:6.5%}
-  .sheet table.acc th:nth-child(6),.sheet table.acc td:nth-child(6){width:7.5%}
-  .sheet table.acc th:nth-child(7),.sheet table.acc td:nth-child(7){width:7.5%}
-  .sheet table.acc th:nth-child(8),.sheet table.acc td:nth-child(8){width:8%}
-  .sheet table.acc th:nth-child(9),.sheet table.acc td:nth-child(9){width:7.5%}
-  .sheet table.acc th:nth-child(10),.sheet table.acc td:nth-child(10){width:6%}
-  .sheet table.acc th:nth-child(11),.sheet table.acc td:nth-child(11){width:8%}
-  .sheet table.acc th:nth-child(12),.sheet table.acc td:nth-child(12){width:12.5%}
-  .sheet table.acc th:nth-child(13),.sheet table.acc td:nth-child(13){width:7.5%}
+  .sheet table.acc th:nth-child(2),.sheet table.acc td:nth-child(2){width:10.5%}
+  .sheet table.acc th:nth-child(3),.sheet table.acc td:nth-child(3){width:6.5%}
+  .sheet table.acc th:nth-child(4),.sheet table.acc td:nth-child(4){width:6%}
+  .sheet table.acc th:nth-child(5),.sheet table.acc td:nth-child(5){width:6%}
+  .sheet table.acc th:nth-child(6),.sheet table.acc td:nth-child(6){width:7%}
+  .sheet table.acc th:nth-child(7),.sheet table.acc td:nth-child(7){width:7%}
+  .sheet table.acc th:nth-child(8),.sheet table.acc td:nth-child(8){width:7.5%}
+  .sheet table.acc th:nth-child(9),.sheet table.acc td:nth-child(9){width:7%}
+  .sheet table.acc th:nth-child(10),.sheet table.acc td:nth-child(10){width:5.5%}
+  .sheet table.acc th:nth-child(11),.sheet table.acc td:nth-child(11){width:7%}
+  .sheet table.acc th:nth-child(12),.sheet table.acc td:nth-child(12){width:7%}
+  .sheet table.acc th:nth-child(13),.sheet table.acc td:nth-child(13){width:8%}
+  .sheet table.acc th:nth-child(14),.sheet table.acc td:nth-child(14){width:11.5%}
 }
 
 /* تنبيهات الرئيسية: النص يلف كامل من غير قص */
