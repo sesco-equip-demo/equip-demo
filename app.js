@@ -307,7 +307,7 @@ const api = {
     to = String(to || '').trim(); if (!to) throw new Error('اكتب الاسم الجديد');
     const c = JSON.parse(localStorage.getItem('eq_contractors') || '[]').filter(x => x !== n); if (!c.includes(to)) c.push(to);
     localStorage.setItem('eq_contractors', JSON.stringify(c));
-    localStorage.setItem('eq_equipment', JSON.stringify(JSON.parse(localStorage.getItem('eq_equipment') || '[]').map(e => e.contractor === n ? { ...e, contractor: to } : e))); this._emitLocal();
+    localStorage.setItem('eq_equipment', JSON.stringify(JSON.parse(localStorage.getItem('eq_equipment') || '[]').map(e => normName(e.contractor) === normName(n) ? { ...e, contractor: to } : e))); this._emitLocal();
   },
   async ctDel(n) {
     localStorage.setItem('eq_contractors', JSON.stringify(JSON.parse(localStorage.getItem('eq_contractors') || '[]').filter(x => x !== n)));
@@ -421,6 +421,17 @@ const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).f
 const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const normName = (s) => normDig(s).replace(/\s+/g, '').toLowerCase();
 const nzCode = (c) => { const d = normDig(String(c ?? '').trim()); return d && d !== '0' ? d : ''; };
+const upLat = (s) => String(s ?? '').replace(/[a-z]/g, ch => ch.toUpperCase());
+const ctKey = (n) => normName(n || '') || 'بدون اسم';
+/* أي حروف إنجليزية تتكتب في أي حقل بتتخزن كابيتال على طول */
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
+  if (el.type === 'password' || el.type === 'email' || el.inputMode === 'email' || el.autocomplete === 'username') return;
+  if (['lgName', 'uaName', 'brAr', 'brEn', 'brAbout'].includes(el.id)) return;
+  const v = el.value, u = v.replace(/[a-z]/g, ch => ch.toUpperCase());
+  if (u !== v) { const p = el.selectionStart; el.value = u; try { el.setSelectionRange(p, p); } catch (e2) { /* ignore */ } }
+}, true);
 const sameEquip = (a, b) => {
   const ac = nzCode(a.code), bc = nzCode(b.code);
   if (ac && bc) return ac === bc;
@@ -432,8 +443,9 @@ function reportDerived() {
     if (r.status === 'canceled') continue;
     for (const c of (r.contractors || [])) {
       const cn = (c.name || '').trim(); if (!cn) continue;
-      if (!m.has(cn)) m.set(cn, []);
-      const arr = m.get(cn);
+      const ck = normName(cn);
+      if (!m.has(ck)) m.set(ck, { name: cn, arr: [] });
+      const arr = m.get(ck).arr;
       for (const x of (c.rows || [])) {
         const t = (x.type || '').trim(); if (!t) continue;
         const nm = eqName(x).trim() || t;
@@ -447,12 +459,12 @@ function reportDerived() {
   return m;
 }
 const derivedEquipFor = (name) => {
-  const arr = reportDerived().get(name);
-  if (!arr) return [];
-  const master = (S.equipment || []).filter(e => e.contractor === name);
-  return arr.filter(x => !master.some(e => sameEquip(e, x)));
+  const ent = reportDerived().get(normName(name));
+  if (!ent) return [];
+  const master = (S.equipment || []).filter(e => normName(e.contractor) === normName(name));
+  return ent.arr.filter(x => !master.some(e => sameEquip(e, x)));
 };
-const contractorsAll = () => Array.from(new Set([...(S.contractors || []), ...(S.equipment || []).map(e => e.contractor), ...reportDerived().keys()])).sort((x, y) => x.localeCompare(y, 'ar'));
+const contractorsAll = () => { const seen = new Map(); for (const n of [...(S.contractors || []), ...(S.equipment || []).map(e => e.contractor), ...[...reportDerived().values()].map(v => v.name)]) { const k = normName(n); if (k && !seen.has(k)) seen.set(k, n); } return [...seen.values()].sort((a, b) => a.localeCompare(b, 'ar')); };
 function parseTime(t) {
   if (t == null) return null;
   let s = String(t).trim().toLowerCase();
@@ -567,7 +579,7 @@ function renderEntry() {
     S.tab = (role === 'employee') ? 'new' : 'home'; S.draft = newDraft();
     renderChrome(); render();
   };
-  $('#backBtn').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; localStorage.removeItem('eq_role'); render(); };
+  $('#backBtn').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; localStorage.removeItem('eq_role'); paintAppTitle(); render(); };
 }
 
 /* ================= chrome (tabs) ================= */
@@ -587,7 +599,7 @@ function renderChrome() {
     modal(`<h3>${esc(S.me.name || '')}</h3><p>${ROLES[S.role].label}</p>
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إغلاق</button>
       <button class="btn small danger" id="switchRole">تغيير الدور</button></div>`);
-    $('#switchRole').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; S.me = {}; localStorage.removeItem('eq_role'); localStorage.removeItem('eq_me'); closeModal(); renderChrome(); render(); };
+    $('#switchRole').onclick = () => { if (api.mode === 'server') { api.call('POST', '/api/logout').catch(() => {}); S.srv = null; } S.role = ''; S.me = {}; localStorage.removeItem('eq_role'); localStorage.removeItem('eq_me'); closeModal(); paintAppTitle(); renderChrome(); render(); };
   };
 }
 
@@ -632,11 +644,12 @@ function renderHome() {
   const money = seesMoney();
   const all = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
   const today = todayISO();
-  const tReps = all.filter(r => r.date === today);
+  const day = S.homeDate || today;
+  const tReps = all.filter(r => r.date === day);
   let tWork = 0, tDue = 0;
   for (const r of tReps) { const t = totalsOf(r); tWork += +t.work || 0; tDue += +t.money || 0; }
-  const pend = all.filter(r => r.status === 'submitted').length;
-  const unpriced = money ? statementsIn(all.filter(r => r.status !== 'rejected')).reduce((s, st) => s + (st.unpriced || 0), 0) : 0;
+  const pend = tReps.filter(r => r.status === 'submitted').length;
+  const unpriced = money ? statementsIn(tReps.filter(r => r.status !== 'rejected')).reduce((s, st) => s + (st.unpriced || 0), 0) : 0;
   const alerts = [];
   for (const r of all) {
     if (r.status === 'rejected') continue;
@@ -649,10 +662,11 @@ function renderHome() {
     const byCt = new Map();
     for (const g of findDupGroups(all)) {
       const ct = g[0].cname || 'بدون مقاول';
-      if (!byCt.has(ct)) byCt.set(ct, []);
-      byCt.get(ct).push(g);
+      const ck = ctKey(ct);
+      if (!byCt.has(ck)) byCt.set(ck, { ct, gs: [] });
+      byCt.get(ck).gs.push(g);
     }
-    for (const [ct, gs] of byCt) {
+    for (const { ct, gs } of byCt.values()) {
       const nReps = gs.reduce((s, g) => s + g.length, 0);
       alerts.push({ dupct: ct, icon: 'x', txt: `احتمال تقارير مكررة: المقاول «${ct}» — ${gs.length > 1 ? gs.length + ' مجموعات' : 'مجموعة واحدة'} (${nReps} تقرير). دوس للمراجعة` });
     }
@@ -673,11 +687,11 @@ function renderHome() {
     <div class="card"><h2><span class="n">ر</span> الرئيسية</h2>
       <div class="field" style="margin:0"><input id="homeQ" value="${esc(S.homeQ || '')}" placeholder="بحث سريع: رقم تقرير، كود معدة، اسم مقاول أو معدة، مكان…"></div></div>
     ${q ? `<div class="card"><h2>نتايج البحث <span class="pill" style="margin-inline-start:6px">${results.length}</span></h2>${results.length ? results.map(rowH).join('') : '<div class="empty">مفيش نتايج.</div>'}</div>` : `
-    <div class="card"><h2>النهاردة (${fmtDate(today)})</h2>
+    <div class="card"><h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${day === today ? 'النهاردة' : 'يوم'} (${fmtDate(day)}) <input type="date" id="homeDate" value="${day}" aria-label="اختار اليوم" style="font:inherit;font-size:13px;padding:4px 8px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--bg)"></h2>
       <div class="grid">
-        <div class="field"><label>تقارير النهاردة</label><div><b>${tReps.length}</b></div></div>
+        <div class="field"><label>تقارير اليوم ده</label><div><b>${tReps.length}</b></div></div>
         <div class="field"><label>ساعات العمل</label><div><b>${fmt(tWork)}</b></div></div>
-        ${money ? `<div class="field"><label>مستحقات النهاردة</label><div><b>${fmt(Math.round(tDue))} ج</b></div></div>` : ''}
+        ${money ? `<div class="field"><label>مستحقات اليوم ده</label><div><b>${fmt(Math.round(tDue))} ج</b></div></div>` : ''}
         <div class="field"><label>مستني اعتماد</label><div><b style="color:${pend ? '#b8860b' : '#12805c'}">${pend}</b></div></div>
         ${money ? `<div class="field"><label>معدات بدون سعر</label><div><b style="color:${unpriced ? '#b3261e' : '#12805c'}">${unpriced}</b></div></div>` : ''}
       </div></div>
@@ -685,6 +699,7 @@ function renderHome() {
       ${alerts.slice(0, 10).map(a => `<div class="rep alrt" ${a.dupct ? `data-dupct="${esc(a.dupct)}"` : `data-rep="${a.id}"`} style="border-inline-start:5px solid #b8860b"><div class="seq">${a.icon}</div><div class="body"><div class="t">${esc(a.txt)}</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}</div>` : ''}
     <div class="card"><h2>أحدث التقارير</h2>${recent.length ? recent.map(rowH).join('') : '<div class="empty">مفيش تقارير لسه.</div>'}</div>`}`;
   $('#homeQ').oninput = (e) => { S.homeQ = e.target.value; const pos = e.target.selectionStart; renderHome(); const el = $('#homeQ'); el.focus(); el.setSelectionRange(pos, pos); };
+  const hd = $('#homeDate'); if (hd) hd.onchange = (e) => { S.homeDate = e.target.value || todayISO(); renderHome(); };
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
   $$('[data-dupct]').forEach(n => n.onclick = () => { S.dupCt = n.dataset.dupct; S.listTab = 'dups'; S.tab = 'list'; renderChrome(); render(); window.scrollTo(0, 0); });
 }
@@ -896,7 +911,7 @@ function contractorCard(c, ci) {
 }
 
 function equipmentCard(r, ci, ri) {
-  const regs = (S.equipment || []).filter(e => e.contractor === (S.draft.contractors[ci].name || '').trim());
+  const regs = (S.equipment || []).filter(e => normName(e.contractor) === normName((S.draft.contractors[ci].name || '').trim()));
   const h = rowCalc(r, undefined);
   return `
     <div class="eq" style="background:#fff">
@@ -1040,8 +1055,8 @@ async function submitReport(andNext) {
   const err = validateDraft(d); if (err) { toast(err); return; }
 
   const dup = d.editingId ? null : S.reports.find(r => r.status !== 'canceled' && r.date === d.date && r.shift === d.shift
-    && (r.contractors || []).some(c => c.name === d.contractors[0].name)
-    && (r.employee?.name === d.employeeName));
+    && (r.contractors || []).some(c => normName(c.name) === normName(d.contractors[0].name))
+    && normName(r.employee?.name) === normName(d.employeeName));
   if (dup) {
     const ok = await confirmBox(`في تقرير تاني بنفس اليوم والوردية والمقاول (رقم ${fmtSeq(dup.seq)}). تحب تكمل؟`);
     if (!ok) return;
@@ -1121,7 +1136,7 @@ const weekOfDate = (dateISO) => {
 };
 const inRange = (r, from, to) => (!from || (r.date || '') >= from) && (!to || (r.date || '') <= to);
 const ctName = (c) => ((c && c.name) || '').trim() || 'بدون اسم';
-const onlyCt = (reps, name) => reps.map(r => ({ ...r, contractors: (r.contractors || []).filter(c => ctName(c) === name) })).filter(r => r.contractors.length);
+const onlyCt = (reps, name) => reps.map(r => ({ ...r, contractors: (r.contractors || []).filter(c => normName(ctName(c)) === normName(name)) })).filter(r => r.contractors.length);
 const monthEnd = (m) => { const [y, mm] = String(m).split('-').map(Number); return isoD(new Date(y, mm, 0)); };
 const periodLabel = (from, to) => from && to ? `من ${fmtDate(from)} لـ ${fmtDate(to)}` : from ? `من ${fmtDate(from)}` : to ? `لـ ${fmtDate(to)}` : 'كل الفترات';
 const clNo = (cl) => 'CL-' + String(cl && cl.id || 0).padStart(4, '0');
@@ -1130,13 +1145,12 @@ async function ensureWeeks() {
   try { S.weeks = await api.weekly(); } catch (e) { S.weeks = { today: todayCairo(), closed: [], reopened: [] }; }
   try { S.closings = await api.closings(); } catch (e) { S.closings = []; }
 }
-/* حالة الأسبوع: فتح يدوي يكسب، بعده قفل يدوي، وإلا قفل تلقائي لو الجمعة/آخر الشهر فاتت بتوقيت القاهرة */
+/* حالة الأسبوع: فتح يدوي يكسب، بعده قفل يدوي — مفيش قفل تلقائي */
 const weekState = (w) => {
   const wk = (S.weeks || {});
   if ((wk.reopened || []).find(x => x.wk === w.start)) return { closed: false, reopened: true };
   const cl = (wk.closed || []).find(x => x.wk === w.start);
   if (cl) return { closed: true, manual: true, by: cl.closed_by, at: cl.closed_at };
-  if (w.end < (wk.today || todayCairo())) return { closed: true, auto: true };
   return { closed: false };
 };
 const ctNamesAll = () => {
@@ -1146,8 +1160,8 @@ const ctNamesAll = () => {
 };
 function visibleReports() {
   const all = (S.reports || []).filter(r => (S.role === 'employee' || !isArchived(r)) && (!r.weekClosed || (S.role === 'employee' && r.status === 'dup_returned')));
-  if (S.role === 'employee') return all.filter(r => S.srv ? r.createdBy === S.srv.username : (r.employee?.name || '') === S.me.name);
-  if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => c.name === S.me.contractor));
+  if (S.role === 'employee') return all.filter(r => S.srv ? r.createdBy === S.srv.username : normName(r.employee?.name || '') === normName(S.me.name));
+  if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => normName(c.name) === normName(S.me.contractor)));
   return all;
 }
 function statusBadge(s) {
@@ -1466,29 +1480,31 @@ const _xRels = (rid, type, target) => `<Relationship Id="${rid}" Type="http://sc
 function buildContractorXlsx(reps, subtitle, logo) {
   const money = seesMoney();
   const byCt = {};
-  reps.forEach(r => (r.contractors || []).forEach(c => { const k = (c.name || '').trim() || 'بدون اسم'; (byCt[k] = byCt[k] || []).push({ r, c }); }));
+  const ctDisp = {};
+  reps.forEach(r => (r.contractors || []).forEach(c => { const disp = (c.name || '').trim() || 'بدون اسم'; const k = ctKey(disp); if (!(k in ctDisp)) ctDisp[k] = disp; (byCt[k] = byCt[k] || []).push({ r, c }); }));
   const used = new Set();
   const sheetName = (n) => { let s = String(n).replace(/[\\/?*\[\]:]/g, ' ').trim().slice(0, 28) || 'مقاول'; const b = s; let i = 2; while (used.has(s)) s = (b.slice(0, 24) + ' ' + i++); used.add(s); return s; };
   const stLbl = (s) => s === 'confirmed' ? 'معتمد' : s === 'canceled' ? 'ملغي' : s === 'rejected' ? 'مرفوض' : s === 'draft' ? 'مسودة' : 'بانتظار الاعتماد';
   const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
   const heads = money
-    ? ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'المستحق']
+    ? ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المستحق']
     : ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
-  const widths = money ? [14, 20, 16, 10, 12, 12, 10, 11, 14] : [14, 20, 16, 10, 12, 12, 10, 11];
+  const widths = money ? [14, 20, 16, 10, 12, 12, 10, 11, 11, 11, 14] : [14, 20, 16, 10, 12, 12, 10, 11];
   const normEq = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/[a-z]/g, (ch) => ch.toUpperCase()).replace(/([\u0600-\u06FF])(?=[0-9A-Za-z\u0660-\u0669])/g, '$1 ');
   const codeOr = (c) => { const s = String(c ?? '').trim(); return (!s || s === '0') ? '—' : s; };
   const nCols = heads.length;
-  const names = Object.keys(byCt).sort((a, b) => a.localeCompare(b, 'ar'));
+  const names = Object.keys(byCt).sort((a, b) => (ctDisp[a] || a).localeCompare(ctDisp[b] || b, 'ar'));
   const sheetDefs = [];
   if (!names.length) names.push('');
   for (const name of names) {
+    const dispName = ctDisp[name] || name;
     const rows = []; const merges = [];
     const add = (h, cells) => { rows.push({ h, cells }); return rows.length; };
     const lastCol = _xCol(nCols - 1);
     // عنوان رئيسي + لوجو
     let rn = add(36, [{ c: 0, s: XS.ttl, v: null }, { c: 1, s: XS.ttl, v: 'سيسكو ترانس · SESCO Trans' }].concat(Array.from({ length: nCols - 2 }, (_, i) => ({ c: i + 2, s: XS.ttl, v: null }))));
     merges.push(`B1:${lastCol}1`);
-    rn = add(24, [{ c: 0, s: XS.sub, v: null }, { c: 1, s: XS.sub, v: 'كشف مقاول: ' + (name || '—') + (subtitle ? ' · ' + subtitle : '') + ' · تصدير ' + fmtDate(todayISO()) }].concat(Array.from({ length: nCols - 2 }, (_, i) => ({ c: i + 2, s: XS.sub, v: null }))));
+    rn = add(24, [{ c: 0, s: XS.sub, v: null }, { c: 1, s: XS.sub, v: 'كشف مقاول: ' + (dispName || '—') + (subtitle ? ' · ' + subtitle : '') + ' · تصدير ' + fmtDate(todayISO()) }].concat(Array.from({ length: nCols - 2 }, (_, i) => ({ c: i + 2, s: XS.sub, v: null }))));
     merges.push(`B2:${lastCol}2`);
     // ملخص
     const list = byCt[name] || [];
@@ -1528,7 +1544,7 @@ function buildContractorXlsx(reps, subtitle, logo) {
         { c: 6, s: nS, v: r2(num(x.stop)) },
         { c: 7, s: nS, v: r2(num(cc.discH)) }
       ];
-      if (money) cells.push({ c: 8, s: mS, v: Math.round(cc.money || 0) });
+      if (money) cells.push({ c: 8, s: mS, v: Math.round(num(cc.rate.work)) }, { c: 9, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 10, s: mS, v: Math.round(cc.money || 0) });
       add(34, cells);
     }
     // الإجمالي
@@ -1538,10 +1554,10 @@ function buildContractorXlsx(reps, subtitle, logo) {
       { c: 4, s: XS.tN2, v: r2(tw) }, { c: 5, s: XS.tN2, v: r2(tq) }, { c: 6, s: XS.tN2, v: r2(ts2) }, { c: 7, s: XS.tN2, v: r2(td) }
     ];
     merges.push(`A${trn}:D${trn}`);
-    if (money) tCells.push({ c: 8, s: XS.tMn, v: tm });
+    if (money) tCells.push({ c: 10, s: XS.tMn, v: tm });
     add(32, tCells);
     if (anyUnconf) { const un = rows.length + 1; add(24, [{ c: 0, s: XS.tx, v: '* تقرير لسه غير معتمد' }].concat(Array.from({ length: nCols - 1 }, (_, i) => ({ c: i + 1, s: XS.tx, v: null })))); merges.push(`A${un}:${lastCol}${un}`); }
-    sheetDefs.push({ name: sheetName(name || 'فاضي'), model: { cols: widths, rows, merges } });
+    sheetDefs.push({ name: sheetName(dispName || 'فاضي'), model: { cols: widths, rows, merges } });
   }
   // تركيب الملف
   const entries2 = [];
@@ -1679,7 +1695,7 @@ function sheetHTML(rep, copy) {
   const money = copy === 'accounting';
   const equipCount = (rep.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
   const cols = money
-    ? ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'سعر الساعة', 'المستحق', 'ملاحظات']
+    ? ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'خصم نقدي', 'توقفات', 'سعر الساعة', 'سعر الانتظار', 'المستحق', 'ملاحظات']
     : ['#', 'المعدة', 'الكود', 'من', 'إلى', 'ساعات الانتظار', 'ساعات العمل', 'خصم ساعات', 'توقفات', 'ملاحظات'];
   let i = 0;
   const maySpill = equipCount > 12;
@@ -1693,7 +1709,7 @@ function sheetHTML(rep, copy) {
         const cc = rowCalc(r, c.name);
         const cells = [`${i}`, esc(eqName(r)), esc(r.code), esc(r.start || '—'), esc(r.end || '—'),
           fmt(cc.wait), fmt(cc.work), fmt(cc.discH)];
-        if (money) cells.push(fmt(num(r.discCash)), fmt(num(r.stop)), fmt(cc.dispRate), fmt(Math.round(cc.money)));
+        if (money) cells.push(fmt(num(r.discCash)), fmt(num(r.stop)), fmt(num(cc.rate.work)), fmt(cc.waitRate), fmt(Math.round(cc.money)));
         else cells.push(fmt(num(r.stop)));
         cells.push((noDrvOf(r) ? '[انتظار بدون سائق] ' : '') + esc(r.note || ''));
         return `<tr>${cells.map(v => `<td>${v}</td>`).join('')}</tr>`;
@@ -1763,8 +1779,8 @@ function renderEquip(ro) {
 function renderContractorsList(ro) {
   const names = contractorsAll();
   const q = (S.eqQuery || '').trim().toLowerCase();
-  const cnt = (n) => (S.equipment || []).filter(e => e.contractor === n).length + derivedEquipFor(n).length;
-  const missing = (n) => derivedEquipFor(n).length + (S.equipment || []).filter(e => e.contractor === n && !((e.work || 0) > 0 || (e.wait || 0) > 0 || (e.wait_nd || 0) > 0)).length;
+  const cnt = (n) => (S.equipment || []).filter(e => normName(e.contractor) === normName(n)).length + derivedEquipFor(n).length;
+  const missing = (n) => derivedEquipFor(n).length + (S.equipment || []).filter(e => normName(e.contractor) === normName(n) && !((e.work || 0) > 0 || (e.wait || 0) > 0 || (e.wait_nd || 0) > 0)).length;
   const shown = names.filter(n => !q || n.toLowerCase().includes(q));
   const rows = shown.length ? shown.map(n => {
     const m = missing(n);
@@ -1787,7 +1803,7 @@ function renderContractorsList(ro) {
   $$('[data-ct]').forEach(n => n.onclick = () => { S.eqView = n.dataset.ct; S.eqQuery = ''; renderEquip(); window.scrollTo(0, 0); });
 }
 function renderContractorEquip(name, ro) {
-  const list = (S.equipment || []).filter(e => e.contractor === name).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
+  const list = (S.equipment || []).filter(e => normName(e.contractor) === normName(name)).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
   const extra = derivedEquipFor(name).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
   if (ro) {
     const tdS = 'border:1px solid #e2e8f0;padding:6px;text-align:center';
@@ -2125,6 +2141,7 @@ function applySrvSession(me) {
   else S.me = { name: me.name || me.username, phone: '', contractor: '', srvUser: me.username };
   S.tab = (me.role === 'employee') ? 'new' : 'home';
   S.draft = newDraft();
+  paintAppTitle();
 }
 function renderServerLogin(needSetup, user) {
   view.innerHTML = `
@@ -2162,13 +2179,14 @@ function statementsIn(reps) {
   const by = new Map();
   for (const r of reps) for (const c of (r.contractors || [])) {
     const name = ctName(c);
-    if (!by.has(name)) by.set(name, { name, rows: [], work: 0, wait: 0, discH: 0, gross: 0, discCash: 0, net: 0, unconfirmed: 0 });
-    const st = by.get(name);
+    const ck = ctKey(name);
+    if (!by.has(ck)) by.set(ck, { name, rows: [], work: 0, wait: 0, discH: 0, gross: 0, discCash: 0, net: 0, unconfirmed: 0 });
+    const st = by.get(ck);
     if (r.status !== 'confirmed') st.unconfirmed++;
     for (const x of (c.rows || [])) {
       const cc = rowCalc(x, c.name);
       if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
-      const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
+      const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, rateW: num(cc.rate.work), rateWt: cc.waitRate, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
       st.rows.push(row); st.work += row.work; st.wait += row.wait; st.discH += row.discH; st.gross += row.gross; st.discCash += row.discCash; st.net += row.net;
     }
   }
@@ -2183,19 +2201,19 @@ function statementSheet(st, label, meta) {
       <div class="meta">${meta ? `<div><b>رقم القفل:</b> ${esc(meta.no)}</div>` : ''}<div><b>الفترة:</b> ${esc(label)}</div><div><b>عدد التقارير:</b> ${new Set(st.rows.map(r => r.seq)).size}</div><div><b>حالة السداد:</b> ${meta ? (meta.paid ? 'مدفوع ✓' + (meta.paidAt ? ' ' + fmtDate(String(meta.paidAt).slice(0, 10)) : '') : 'غير مدفوع') : '—'}</div></div></div>
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
-    <table class="stm"><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td colspan="5">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
+    <table class="stm"><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(r.rateW)}</td><td>${fmt(r.rateWt)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="5">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>—</td><td>—</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
     ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
     ${st.unconfirmed ? `<div class="notes">* تقارير لسه غير معتمدة (${st.unconfirmed}). الكشف مبدئي لحد اعتمادها.</div>` : ''}
     <div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>
   </section>`;
 }
 function statementsCSV(list, month) {
-  const rows = [['الشهر', 'المقاول', 'التاريخ', 'رقم التقرير', 'المعدة', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'المبلغ قبل الخصم', 'خصم نقدي', 'المستحق', 'معتمد']];
+  const rows = [['الشهر', 'المقاول', 'التاريخ', 'رقم التقرير', 'المعدة', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المبلغ قبل الخصم', 'خصم نقدي', 'المستحق', 'معتمد']];
   for (const st of list) {
-    st.rows.forEach(r => rows.push([month, st.name, r.date, r.seq, r.type, r.code, r.work, r.wait, r.discH, Math.round(r.gross), Math.round(r.discCash), Math.round(r.net), r.status === 'confirmed' ? 'نعم' : 'لا']));
-    rows.push([month, st.name + ' (إجمالي)', '', '', '', '', st.work, st.wait, st.discH, Math.round(st.gross), Math.round(st.discCash), Math.round(st.net), '']);
+    st.rows.forEach(r => rows.push([month, st.name, r.date, r.seq, r.type, r.code, r.work, r.wait, r.discH, r.rateW, r.rateWt, Math.round(r.gross), Math.round(r.discCash), Math.round(r.net), r.status === 'confirmed' ? 'نعم' : 'لا']));
+    rows.push([month, st.name + ' (إجمالي)', '', '', '', '', st.work, st.wait, st.discH, '', '', Math.round(st.gross), Math.round(st.discCash), Math.round(st.net), '']);
   }
   return '\ufeff' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
 }
@@ -2444,8 +2462,8 @@ async function renderArchived() {
   const list = reps.filter(r => monthOf(r) === m);
   const inf = info(m);
   const ctCnt = new Map();
-  list.forEach(r => (r.contractors || []).forEach(c => { const nm = (c.name || '').trim() || 'بدون اسم'; ctCnt.set(nm, (ctCnt.get(nm) || 0) + 1); }));
-  const cts = Array.from(ctCnt.keys()).sort((a, b) => a.localeCompare(b, 'ar'));
+  list.forEach(r => (r.contractors || []).forEach(c => { const nm = (c.name || '').trim() || 'بدون اسم'; const k = ctKey(nm); if (!ctCnt.has(k)) ctCnt.set(k, { nm, n: 0 }); ctCnt.get(k).n++; }));
+  const cts = Array.from(ctCnt.values()).map(v => v.nm).sort((a, b) => a.localeCompare(b, 'ar'));
   const sel = (S.archCt || {})[m] || '';
   const repRow = (r) => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status)}</div>`;
   if (!sel) {
@@ -2460,7 +2478,7 @@ async function renderArchived() {
       </div>
       <div class="card"><h2><span class="n">م</span> مقاولين الشهر <span class="pill" style="margin-inline-start:6px">${cts.length}</span></h2>
         <div class="rep" data-acts="ALL"><div class="seq">${list.length}</div><div class="body"><div class="t">الكل</div><div class="m">كل تقارير الشهر (${list.length})</div></div><span style="color:var(--muted)">‹</span></div>
-        ${cts.map(nm => `<div class="rep" data-acts="${esc(nm)}"><div class="seq">${ctCnt.get(nm)}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(nm)} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}
+        ${cts.map(nm => `<div class="rep" data-acts="${esc(nm)}"><div class="seq">${ctCnt.get(ctKey(nm)).n}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(ctKey(nm)).n} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}
       </div>`;
     $('#archBack').onclick = () => { S.archMonth = null; render(); window.scrollTo(0, 0); };
     $('#archXlsAll').onclick = () => {
@@ -2471,7 +2489,7 @@ async function renderArchived() {
   } else {
     // شاشة تقارير مقاول (أو الكل)
     const isAll = sel === 'ALL';
-    const base = isAll ? list : list.filter(r => (r.contractors || []).some(c => ctName(c) === sel));
+    const base = isAll ? list : list.filter(r => (r.contractors || []).some(c => normName(ctName(c)) === normName(sel)));
     const mFirst = m + '-01', mLast = monthEnd(m);
     const from = S.archFrom || mFirst, to = S.archTo || mLast;
     const shown = base.filter(r => inRange(r, from, to));
@@ -2523,10 +2541,10 @@ function renderClose() {
   const unconf = live.filter(r => r.status !== 'confirmed').length;
   const sts = statementsFor(m);
   const closingsM = (S.weeks == null ? [] : (S.closings || [])).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
-  const clNetOf = (cl) => { const stt = statementsIn(cl.list).find(s => s.name === cl.contractor); return stt ? Math.round(stt.net) : 0; };
+  const clNetOf = (cl) => { const stt = statementsIn(cl.list).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
   const clLine = (cl) => `<div class="rep" data-clm="${cl.id}" style="margin-inline-start:16px;background:var(--bg)"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} · كشف مقفول ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(clNetOf(cl))} ج</div></div><span style="color:var(--muted)">‹</span></div>`;
-  const stmQ = (S.stmQuery || '').trim().toLowerCase();
-  const shownSts = sts.filter(st => !stmQ || st.name.toLowerCase().includes(stmQ));
+  const stmQ = normName(S.stmQuery || '');
+  const shownSts = sts.filter(st => !stmQ || normName(st.name).includes(stmQ));
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">ش</span> التقفيل الشهري</h2>
@@ -2548,13 +2566,13 @@ function renderClose() {
       if (!wks.length) return '';
       return `<div class="card"><h2><span class="n">أ</span> أسابيع الشهر</h2>
         ${wks.map(w => { const st = weekState(w); return `<div class="rep"><div class="seq">${w.n}</div><div class="body"><div class="t">من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${st.closed ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.n} تقرير${st.auto ? ' · اتقفل تلقائيًا' : ''}</div></div></div>`; }).join('')}
-        <p class="hint" style="margin:6px 0 0">الأسابيع بتتقفل تلقائيًا في نهايتها، وإقفال الشهر بيأرشف كل أسابيعه وتقاريره.</p></div>`;
+        <p class="hint" style="margin:6px 0 0">الأسابيع مش بتتقفل لوحدها — تقفيل المقاولين يدوي من تاب «التقفيل». إقفال الشهر بيأرشف كل تقاريره.</p></div>`;
     })()}
     <div class="card">
       <h2><span class="n">١</span> كشوف المقاولين</h2>
       ${sts.length > 1 ? `<div class="field" style="margin-bottom:8px"><input id="stmQ" value="${esc(S.stmQuery || '')}" placeholder="فلتر باسم المقاول…"></div>` : ''}
       ${sts.length ? shownSts.map(st => { const rc = new Set(st.rows.map(x => x.seq)).size; return `<div class="rep" data-stm="${esc(st.name)}"><div class="seq" title="عدد التقارير">${rc}</div><div class="body"><div class="t">${esc(st.name)}</div>
-        <div class="m">${rc} تقرير · ${st.rows.length} معدة · عمل ${fmt(st.work)} س · خصم ${fmt(st.discH)} س / ${fmt(Math.round(st.discCash))} ج · <b>${fmt(Math.round(st.net))} ج</b>${st.unpriced ? ` · <span style="color:#b42318">⚠ ${st.unpriced} بدون سعر</span>` : ''}</div></div></div>` + closingsM.filter(cl => cl.contractor === st.name).map(clLine).join(''); }).join('') || '<div class="empty">مفيش مقاول بالاسم ده.</div>' : '<div class="empty">مفيش تقارير في الشهر ده.</div>'}
+        <div class="m">${rc} تقرير · ${st.rows.length} معدة · عمل ${fmt(st.work)} س · خصم ${fmt(st.discH)} س / ${fmt(Math.round(st.discCash))} ج · <b>${fmt(Math.round(st.net))} ج</b>${st.unpriced ? ` · <span style="color:#b42318">⚠ ${st.unpriced} بدون سعر</span>` : ''}</div></div></div>` + closingsM.filter(cl => normName(cl.contractor) === normName(st.name)).map(clLine).join(''); }).join('') || '<div class="empty">مفيش مقاول بالاسم ده.</div>' : '<div class="empty">مفيش تقارير في الشهر ده.</div>'}
       <div style="display:flex;gap:8px;margin-top:6px">
         <button class="btn gold small" id="clAll" ${sts.length ? '' : 'disabled'}>تحميل PDF للحسابات</button>
         <button class="btn small" id="clOps" ${live.length ? '' : 'disabled'}>PDF التشغيل (بدون أسعار)</button>
@@ -2618,19 +2636,19 @@ async function renderWeekly() {
     const st = weekState(cur);
     const canWk = api.mode === 'server';
     const ctCnt = new Map();
-    cur.list.forEach(r => (r.contractors || []).forEach(c => { const nm = ctName(c); ctCnt.set(nm, (ctCnt.get(nm) || 0) + 1); }));
-    const cts = Array.from(ctCnt.keys()).sort((a, b) => a.localeCompare(b, 'ar'));
+    cur.list.forEach(r => (r.contractors || []).forEach(c => { const nm = ctName(c); const k = ctKey(nm); if (!ctCnt.has(k)) ctCnt.set(k, { nm, n: 0 }); ctCnt.get(k).n++; }));
+    const cts = Array.from(ctCnt.values()).map(v => v.nm).sort((a, b) => a.localeCompare(b, 'ar'));
     view.innerHTML = `
       <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <button class="btn ghost small" id="wkBack">→ التقفيل الأسبوعي</button>
         <div style="flex:1;min-width:150px"><b style="font-size:16px">${monthLabel(cur.month)} · من ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}</b>
-          <div class="hint">${cur.list.length} تقرير · ${st.closed ? 'مقفول' + (st.auto ? ' تلقائيًا' : '') + (st.at ? ' ' + fmtDate(String(st.at).slice(0, 10)) : '') : 'مفتوح · بيتقفل تلقائيًا ' + fmtDate(cur.end)}</div></div>
+          <div class="hint">${cur.list.length} تقرير · ${st.closed ? 'مقفول' + (st.at ? ' ' + fmtDate(String(st.at).slice(0, 10)) : '') : 'مفتوح'}</div></div>
         <button class="btn small" id="wkXlsAll">إكسل كل المقاولين</button>
         ${canWk && st.closed ? `<button class="btn small gold" id="wkReopen">إعادة فتح الأسبوع</button>` : ''}
         ${canWk && st.reopened ? `<button class="btn small gold" id="wkClose">قفّل الأسبوع</button>` : ''}
       </div>
       <div class="card"><h2><span class="n">م</span> مقاولين الأسبوع <span class="pill" style="margin-inline-start:6px">${cts.length}</span></h2>
-        ${cts.map(nm => `<div class="rep" data-wkct="${esc(nm)}"><div class="seq">${ctCnt.get(nm)}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(nm)} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('') || '<div class="empty">مفيش تقارير في الأسبوع ده.</div>'}
+        ${cts.map(nm => `<div class="rep" data-wkct="${esc(nm)}"><div class="seq">${ctCnt.get(ctKey(nm)).n}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(ctKey(nm)).n} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('') || '<div class="empty">مفيش تقارير في الأسبوع ده.</div>'}
       </div>`;
     $('#wkBack').onclick = () => { S.wkSel = null; S.wkCt = null; render(); window.scrollTo(0, 0); };
     $('#wkXlsAll').onclick = () => { exportContractorsXlsx(cur.list, `أسبوع ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}`, `week-${cur.start}.xlsx`); toast('نزل إكسل كل مقاولين الأسبوع'); };
@@ -2654,29 +2672,38 @@ async function renderWeekly() {
   const ctMap = new Map();
   for (const r of open) for (const c of (r.contractors || [])) {
     const nm = ctName(c);
-    if (!ctMap.has(nm)) ctMap.set(nm, { name: nm, count: 0, unconf: 0, min: r.date, max: r.date });
-    const x = ctMap.get(nm); x.count++;
+    const ck = ctKey(nm);
+    if (!ctMap.has(ck)) ctMap.set(ck, { name: nm, count: 0, unconf: 0, min: r.date, max: r.date, days: new Set() });
+    const x = ctMap.get(ck); x.count++;
     if (r.status !== 'confirmed') x.unconf++;
     if (r.date < x.min) x.min = r.date;
     if (r.date > x.max) x.max = r.date;
+    x.days.add(r.date);
   }
   const ctsOpen = Array.from(ctMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const awaiting = ctsOpen.filter(x => x.days.size >= 7).sort((a, b) => b.days.size - a.days.size || a.name.localeCompare(b.name, 'ar'));
   const canCl = api.mode === 'server';
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">م</span> تقفيل مقاول</h2>
       <p class="hint" style="margin:-4px 0 0">لما مقاول يخلّص شغله مع الشركة، اقفل كشفه من هنا: القفل بيشمل كل تقاريره المفتوحة من أول يوم اشتغل فيه لآخر يوم، مهما كانت المدة. أول ما يتقفل، كشف الحساب والإكسل بيجهزوا على طول في تاب «التقارير المنتهية». لازم كل تقاريره تكون معتمدة قبل القفل.</p>
     </div>
-    ${ctsOpen.length ? ctsOpen.map(x => `<div class="rep"><div class="seq">${x.count}</div><div class="body"><div class="t">${esc(x.name)} ${x.unconf ? `<span class="badge" style="background:#fde8e8;color:#b3261e">${x.unconf} غير معتمد</span>` : '<span class="badge conf">جاهز للقفل</span>'}</div><div class="m">من ${fmtDate(x.min)} لـ ${fmtDate(x.max)} · ${x.count} تقرير</div></div><button class="btn small gold" data-ctclose="${esc(x.name)}" ${x.unconf || !canCl ? 'disabled' : ''}>قفّل الكشف</button></div>`).join('') : '<div class="card"><div class="empty">مفيش مقاولين عندهم تقارير مفتوحة دلوقتي.</div></div>'}
-    <div class="card">
-      <h2><span class="n">س</span> الأسابيع — تقفيل تلقائي</h2>
-      <p class="hint" style="margin:-4px 0 0">كل شهر متقسّم لأسابيع: أول أسبوع من يوم 1 لحد أول جمعة، وبعدها من السبت للجمعة، وآخر أسبوع لحد آخر الشهر. الأسبوع بيتقفل تلقائيًا في نهايته (بتوقيت القاهرة)، وتقدر تعيد فتحه لو احتجت. تقارير أي مقاول اتقفل كشفه بتتحسب في قفله مش في الأسبوع. الأسابيع المقفولة بتتجمع في «التقفيل الشهري» لحد ما الشهر يتقفل.</p>
+    <div class="card" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <button class="btn small ${S.wkView === 'await' ? 'ghost' : 'gold'}" id="wvMain">تقفيل مقاول</button>
+      <button class="btn small ${S.wkView === 'await' ? 'gold' : 'ghost'}" id="wvAwait">انتظار التقفيل ${awaiting.length ? `<span class="pill">${awaiting.length}</span>` : ''}</button>
+      ${S.wkView === 'await' ? '<span class="hint" style="margin:0">المقاول بيظهر هنا أول ما تقاريره المفتوحة تغطي 7 أيام مختلفة — حتى لو ورديتين في اليوم (14 تقرير). القفل يدوي زي ما هو.</span>' : ''}
     </div>
-    ${weeks.length ? weeks.map(w => {
+    ${S.wkView === 'await'
+      ? (awaiting.length ? awaiting.map(x => `<div class="rep"><div class="seq">${x.days.size}</div><div class="body"><div class="t">${esc(x.name)} ${x.unconf ? `<span class="badge" style="background:#fde8e8;color:#b3261e">${x.unconf} غير معتمد</span>` : '<span class="badge conf">وصل 7 أيام ✓</span>'}</div><div class="m">${x.days.size} يوم شغل · ${x.count} تقرير · من ${fmtDate(x.min)} لـ ${fmtDate(x.max)}</div></div><button class="btn small gold" data-ctclose="${esc(x.name)}" ${x.unconf || !canCl ? 'disabled' : ''}>قفّل الكشف</button></div>`).join('') : '<div class="card"><div class="empty">مفيش مقاول وصل 7 أيام شغل لسه.</div></div>')
+      : (ctsOpen.length ? ctsOpen.map(x => `<div class="rep"><div class="seq">${x.count}</div><div class="body"><div class="t">${esc(x.name)} ${x.unconf ? `<span class="badge" style="background:#fde8e8;color:#b3261e">${x.unconf} غير معتمد</span>` : '<span class="badge conf">جاهز للقفل</span>'}</div><div class="m">من ${fmtDate(x.min)} لـ ${fmtDate(x.max)} · ${x.count} تقرير</div></div><button class="btn small gold" data-ctclose="${esc(x.name)}" ${x.unconf || !canCl ? 'disabled' : ''}>قفّل الكشف</button></div>`).join('') : '<div class="card"><div class="empty">مفيش مقاولين عندهم تقارير مفتوحة دلوقتي.</div></div>')}
+    ${S.wkView === 'await' ? '' : (weeks.length ? weeks.map(w => {
       const st = weekState(w);
-      return `<div class="rep" data-wk="${w.start}"><div class="seq">${w.list.length}</div><div class="body"><div class="t">${monthLabel(w.month)} · من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${st.closed ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.list.length} تقرير${st.manual && st.by ? ' · اتقفل بواسطة ' + esc(st.by) : st.auto ? ' · اتقفل تلقائيًا' : st.closed ? '' : ' · بيتقفل ' + fmtDate(w.end)}</div></div><span style="color:var(--muted)">‹</span></div>`;
-    }).join('') : '<div class="card"><div class="empty">مفيش تقارير نشطة لسه. أول ما توصل تقارير هتظهر هنا متجمعة بالأسبوع.</div></div>'}`;
+      return `<div class="rep" data-wk="${w.start}"><div class="seq">${w.list.length}</div><div class="body"><div class="t">${monthLabel(w.month)} · من ${fmtDate(w.start)} لـ ${fmtDate(w.end)} ${st.closed ? '<span class="badge conf">مقفول</span>' : '<span class="badge">مفتوح</span>'}</div><div class="m">${w.list.length} تقرير${st.manual && st.by ? ' · اتقفل بواسطة ' + esc(st.by) : ''}</div></div><span style="color:var(--muted)">‹</span></div>`;
+    }).join('') : '<div class="card"><div class="empty">مفيش تقارير نشطة لسه. أول ما توصل تقارير هتظهر هنا متجمعة بالأسبوع.</div></div>')}`;
   $$('[data-wk]').forEach(n => n.onclick = () => { S.wkSel = n.dataset.wk; S.wkCt = null; render(); window.scrollTo(0, 0); });
+  const wvM = $('#wvMain'), wvA = $('#wvAwait');
+  if (wvM) wvM.onclick = () => { S.wkView = 'main'; render(); };
+  if (wvA) wvA.onclick = () => { S.wkView = 'await'; render(); };
   $$('[data-ctclose]').forEach(b => b.onclick = () => {
     const nm = b.dataset.ctclose, x = ctMap.get(nm); if (!x) return;
     confirmBox(`قفل كشف «${nm}»؟ هيشمل ${x.count} تقرير من ${fmtDate(x.min)} لـ ${fmtDate(x.max)}. الكشف والإكسل هيجهزوا على طول، وتقدر تعيد فتح القفل في أي وقت قبل تقفيل الشهر.`).then(async (ok) => {
@@ -2710,11 +2737,11 @@ async function renderClosedStatements() {
     S.clSel = null;
   }
   const closings = (S.closings || []).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
-  const netOf = (cl) => { const stt = statementsIn(cl.list).find(s => s.name === cl.contractor); return stt ? Math.round(stt.net) : 0; };
+  const netOf = (cl) => { const stt = statementsIn(cl.list).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
   const clCard = (cl) => `<div class="rep" data-cl="${cl.id}"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(netOf(cl))} ج · اتقفل ${fmtDate(String(cl.closed_at || '').slice(0, 10))}</div></div><span style="color:var(--muted)">‹</span></div>`;
   if (S.closedCt) {
     const nm = S.closedCt;
-    const mine = closings.filter(cl => cl.contractor === nm);
+    const mine = closings.filter(cl => normName(cl.contractor) === normName(nm));
     if (!mine.length) { S.closedCt = null; }
     else {
       const tot = mine.reduce((s, cl) => s + netOf(cl), 0);
@@ -2732,8 +2759,9 @@ async function renderClosedStatements() {
   }
   const byCt = new Map();
   for (const cl of closings) {
-    if (!byCt.has(cl.contractor)) byCt.set(cl.contractor, { name: cl.contractor, count: 0, tot: 0, unpaid: 0 });
-    const x = byCt.get(cl.contractor); x.count++;
+    const ck = ctKey(cl.contractor);
+    if (!byCt.has(ck)) byCt.set(ck, { name: cl.contractor, count: 0, tot: 0, unpaid: 0 });
+    const x = byCt.get(ck); x.count++;
     x.tot += netOf(cl);
     if (!cl.paid_at) x.unpaid++;
   }
@@ -2752,7 +2780,7 @@ function renderCtPeriod(cfg) {
   const from = S[cfg.key + 'From'] || cfg.defFrom || '';
   const to = S[cfg.key + 'To'] || cfg.defTo || '';
   const inR = cfg.pool.filter(r => inRange(r, from, to));
-  const shown = inR.filter(r => (r.contractors || []).some(c => ctName(c) === cfg.name)).sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.seq - b.seq);
+  const shown = inR.filter(r => (r.contractors || []).some(c => normName(ctName(c)) === normName(cfg.name))).sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.seq - b.seq);
   const lbl = periodLabel(from, to);
   const row2 = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div></div>${statusBadge(r.status)}</div>`;
   view.innerHTML = `
@@ -2828,7 +2856,15 @@ function applyBranding() {
   if (mark) { if (!mark.dataset.svg) mark.dataset.svg = mark.innerHTML; mark.innerHTML = BR.logo ? `<img src="${BR.logo}" alt="">` : mark.dataset.svg; mark.classList.toggle('hasimg', !!BR.logo); }
   const h1 = document.querySelector('.titles h1'); if (h1) h1.textContent = BR.nameAr || BR_DEFAULT.nameAr;
   const sub = document.querySelector('.titles .sub'); if (sub) sub.textContent = BR.nameEn || 'تقرير المعدات';
-  document.title = `${BR.nameAr || ''} · تقرير المعدات`;
+  paintAppTitle();
+}
+/* اسم التطبيق المثبت على الجهاز بيبقى باسم دور الحساب (المسؤول/الموظف/التشغيل/الحسابات) */
+const APP_ROLE_NAMES = { admin: 'المسؤول', employee: 'الموظف', ops: 'التشغيل', accounting: 'الحسابات' };
+function paintAppTitle() {
+  const t = (S.role && APP_ROLE_NAMES[S.role]) || `${BR.nameAr || ''} · تقرير المعدات`;
+  document.title = t;
+  const m = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+  if (m) m.setAttribute('content', t);
 }
 function brandBlock() {
   return `<div class="brandblock">${BR.logo ? `<img src="${BR.logo}" alt="">` : '<div class="brandmark">⚙</div>'}<div class="bn-ar">${esc(BR.nameAr)}</div><div class="bn-en" dir="ltr">${esc(BR.nameEn)}</div>${BR.about ? `<div class="bn-about">${esc(BR.about).replace(/\n/g, '<br>')}</div>` : ''}</div>`;
@@ -3026,7 +3062,7 @@ async function renderUsersPanel(sess) {
     try { await api.call('POST', '/api/reset', { confirm: ($('#rsWord').value || '').trim() }); await api.refresh(); toast('اتمسحت كل البيانات'); again(); }
     catch (e) { toast(e.message || 'مشكلة'); }
   };
-  $('#adOut').onclick = async () => { try { await api.call('POST', '/api/logout'); } catch (e) { /* ignore */ } S.srv = null; S.role = ''; localStorage.removeItem('eq_role'); render(); };
+  $('#adOut').onclick = async () => { try { await api.call('POST', '/api/logout'); } catch (e) { /* ignore */ } S.srv = null; S.role = ''; localStorage.removeItem('eq_role'); paintAppTitle(); render(); };
 }
 
 async function renderAdminPanel() {
