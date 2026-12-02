@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { testLink, migrateAndVerify, loadLinkCfg, saveLinkCfg, loadLinkReport, saveLinkReport } from './dblink.js';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dir, '..', 'public');
@@ -616,6 +617,40 @@ async function api(req, res, url) {
   if (p === '/api/closings' && m === 'GET') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     return json(res, 200, db.prepare('SELECT * FROM closings ORDER BY id DESC').all());
+  }
+  if (p === '/api/dblink' && m === 'GET') {
+    if (role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
+    const cfg = loadLinkCfg(DATA_DIR);
+    const safe = cfg ? { type: cfg.type, host: cfg.host, port: cfg.port, database: cfg.database, username: cfg.username, hasPassword: !!cfg.password } : null;
+    return json(res, 200, { cfg: safe, report: loadLinkReport(DATA_DIR) });
+  }
+  if (p === '/api/dblink' && m === 'POST') {
+    if (role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
+    const b = await readBody(req);
+    const cfg = { type: b.type === 'oracle' ? 'oracle' : 'postgres', host: String(b.host || '').trim(), port: String(b.port || '').trim(), database: String(b.database || '').trim(), username: String(b.username || '').trim(), password: String(b.password || '') };
+    if (!cfg.host || !cfg.database || !cfg.username) return json(res, 400, { error: 'أكمل بيانات الاتصال (العنوان والقاعدة والمستخدم)' });
+    if (!cfg.password) { const old = loadLinkCfg(DATA_DIR); cfg.password = old && old.password ? old.password : ''; }
+    saveLinkCfg(DATA_DIR, cfg);
+    audit(ses.username, 'dblink.save', cfg.type + ':' + cfg.host + '/' + cfg.database); pushEvent('reports');
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/api/dblink/test' && m === 'POST') {
+    if (role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
+    const cfg = loadLinkCfg(DATA_DIR);
+    if (!cfg) return json(res, 400, { error: 'احفظ بيانات الاتصال الأول' });
+    try { const r = await testLink(cfg); audit(ses.username, 'dblink.test', 'ok:' + cfg.host); return json(res, 200, r); }
+    catch (e) { return json(res, 200, { ok: false, error: String(e && e.message || e).slice(0, 300) }); }
+  }
+  if (p === '/api/dblink/migrate' && m === 'POST') {
+    if (role !== 'admin') return json(res, 403, { error: 'للمسؤول بس' });
+    const cfg = loadLinkCfg(DATA_DIR);
+    if (!cfg) return json(res, 400, { error: 'احفظ بيانات الاتصال الأول' });
+    try {
+      const rep = await migrateAndVerify(path.join(DATA_DIR, 'equipment.db'), cfg);
+      saveLinkReport(DATA_DIR, rep);
+      audit(ses.username, 'dblink.migrate', (rep.ok ? 'ok' : 'MISMATCH') + ':' + rep.tables.filter(t => !t.skipped).length);
+      return json(res, 200, rep);
+    } catch (e) { return json(res, 200, { ok: false, fatal: String(e && e.message || e).slice(0, 300) }); }
   }
   if (p === '/api/close-contractor' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
