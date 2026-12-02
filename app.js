@@ -142,18 +142,6 @@ const api = {
       return j;
     };
     this.call = call;
-    this._et = {};
-    const callC = async (url) => {
-      const prev = this._et[url];
-      const r = await fetch(url, { headers: prev ? { 'If-None-Match': prev.tag } : {}, cache: 'no-store' });
-      if (r.status === 304 && prev) return JSON.parse(prev.text);
-      const text = await r.text();
-      let j = {}; try { j = JSON.parse(text); } catch (e) { /* empty */ }
-      if (r.status === 401 && S.srv) { S.srv = null; S.role = ''; render(); }
-      if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; e.data = j; throw e; }
-      const tag = r.headers.get('ETag'); if (tag && r.ok) this._et[url] = { tag, text };
-      return j;
-    };
     this.nextSeq = async () => (await call('POST', '/api/seq')).seq;
     this.addReport = async (rep) => {
       try { return (await call('POST', '/api/reports', rep)).id; }
@@ -216,11 +204,10 @@ const api = {
       if (!S.srv) return;
       try {
         await this._flushOffline();
-        const [list, p, eqR, ctR] = await Promise.all([
-          callC('/api/reports'), callC('/api/prices'),
-          callC('/api/equipment').catch(() => null), callC('/api/contractors').catch(() => null)
-        ]);
-        const eq = eqR || S.equipment, ct = ctR || S.contractors;
+        const list = await call('GET', '/api/reports');
+        const p = await call('GET', '/api/prices');
+        let eq = S.equipment, ct = S.contractors;
+        try { eq = await call('GET', '/api/equipment'); ct = await call('GET', '/api/contractors'); } catch (e) { /* ignore */ }
         api.online = true; paintConn();
         const sig = JSON.stringify([list, p, eq, ct]);
         if (sig === this._sig) {
@@ -241,7 +228,7 @@ const api = {
     };
     this.startLive = () => {
       if (this._es) return;
-      try { this._es = new EventSource('/api/events'); this._es.onmessage = () => { clearTimeout(this._rt); this._rt = setTimeout(() => this.refresh(), 300 + Math.random() * 1200); }; this._es.onerror = () => { api.online = false; paintConn(); }; } catch (e) { /* ignore */ }
+      try { this._es = new EventSource('/api/events'); this._es.onmessage = () => this.refresh(); this._es.onerror = () => { api.online = false; paintConn(); }; } catch (e) { /* ignore */ }
       this._poll = setInterval(() => this.refresh(), 20000);
     };
     // استرجاع الجلسة لو لسه شغالة
@@ -832,76 +819,6 @@ function renderDupResolve(rid) {
 }
 
 /* ================= form ================= */
-/* ================= اقتراحات ذكية من تاريخ الموظف (محلية، من تقاريره المحفوظة على السيرفر) ================= */
-function empHist() {
-  const src = S.reports || [];
-  if (empHist._k === src && empHist._n === src.length) return empHist._v;
-  const mine = src.filter(r => r.status !== 'canceled').slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || b.seq - a.seq);
-  const bump = (m, v, idx) => { const e = m.get(v) || { v, n: 0, idx }; e.n++; if (idx < e.idx) e.idx = idx; m.set(v, e); };
-  const rank = (m) => [...m.values()].sort((a, b) => b.n - a.n || a.idx - b.idx).map(e => e.v);
-  const F = { place: new Map(), client: new Map(), cargo: new Map(), supervisor: new Map() };
-  const ct = new Map(), allTypes = new Map(), allCodes = new Map();
-  mine.forEach((r, idx) => {
-    for (const f of Object.keys(F)) { const v = String(r[f] || '').trim(); if (v) bump(F[f], v, idx); }
-    for (const c of (r.contractors || [])) {
-      const nm = String(c.name || '').trim(); if (!nm) continue;
-      const ck = normName(nm);
-      if (!ct.has(ck)) ct.set(ck, { name: nm, n: 0, rows: null, types: new Map(), codes: new Map() });
-      const e = ct.get(ck); e.n++;
-      const rows = [];
-      for (const x of (c.rows || [])) {
-        const type = String(x.type || '').trim(), code = nzCode(x.code);
-        if (type) { bump(e.types, type, idx); bump(allTypes, type, idx); }
-        if (code) { bump(e.codes, code, idx); bump(allCodes, code, idx); }
-        if (type || code) rows.push({ type, model: String(x.model || '').trim(), code });
-      }
-      if (!e.rows && rows.length) e.rows = rows;
-    }
-  });
-  const v = { last: mine[0] || null, F: Object.fromEntries(Object.entries(F).map(([k, m]) => [k, rank(m)])), ct, allTypes: rank(allTypes), allCodes: rank(allCodes), rank };
-  empHist._k = src; empHist._n = src.length; empHist._v = v;
-  return v;
-}
-function sgChip(attrs, txt) { return `<button type="button" class="pill" ${attrs} style="border:1px solid #cfd8e3;background:#fff;cursor:pointer;font-family:inherit">${esc(txt)}</button>`; }
-const SG_LABEL = { place: 'المكان', client: 'العميل', cargo: 'البضاعة', supervisor: 'المشرف' };
-function sgTopBar() {
-  if (S.role !== 'employee') return '';
-  const h = empHist(), l = h.last; if (!l) return '';
-  const d = S.draft || {};
-  const chips = Object.keys(SG_LABEL).filter(k => String(l[k] || '').trim() && String(l[k]).trim() !== String(d[k] || '').trim()).map(k => sgChip(`data-sg="${k}" data-v="${esc(String(l[k]).trim())}"`, SG_LABEL[k] + ': ' + String(l[k]).trim()));
-  if (!chips.length) return '';
-  return `<div id="sgTop" style="margin:0 0 10px"><div class="hint" style="margin-bottom:6px">اقتراح من آخر تقرير ليك (دوس عشان تملى الخانة):</div><div style="display:flex;flex-wrap:wrap;gap:6px">${chips.join('')}</div></div>`;
-}
-function sgEqBar(ci) {
-  if (S.role !== 'employee' || !S.draft || !S.draft.contractors[ci]) return '';
-  const e = empHist().ct.get(normName((S.draft.contractors[ci].name || '').trim()));
-  if (!e || !e.rows || !e.rows.length) return '';
-  const have = new Set(S.draft.contractors[ci].rows.map(x => normName(x.type || '') + '|' + nzCode(x.code).toLowerCase()));
-  const todo = e.rows.map((x, j) => ({ x, j })).filter(o => !have.has(normName(o.x.type) + '|' + o.x.code.toLowerCase()));
-  if (!todo.length) return '';
-  return `<div class="hint" style="margin-bottom:6px">معدات آخر تقرير للمقاول ده (دوس تضيفها):</div><div style="display:flex;flex-wrap:wrap;gap:6px">${todo.map(o => sgChip(`data-sgeq="${ci}:${o.j}"`, (o.x.type || '—') + (o.x.code ? ' · كود ' + o.x.code : ''))).join('')}${todo.length > 1 ? sgChip(`data-sgeqall="${ci}"`, 'ضيف الكل') : ''}</div>`;
-}
-function sgApplyEq(ci, js) {
-  const e = empHist().ct.get(normName((S.draft.contractors[ci].name || '').trim())); if (!e || !e.rows) return;
-  const c = S.draft.contractors[ci];
-  for (const j of js) {
-    const x = e.rows[j]; if (!x) continue;
-    let row = c.rows.find(q => !String(q.type || '').trim() && !nzCode(q.code) && !String(q.start || '').trim() && !String(q.end || '').trim());
-    if (!row) { row = newRow(); c.rows.push(row); }
-    row.type = x.type; row.model = x.model; row.code = x.code;
-  }
-}
-function wireSg(root) {
-  (root || view).querySelectorAll('[data-sg]').forEach(b => b.onclick = () => {
-    const k = b.dataset.sg, v = b.dataset.v; if (!S.draft) return;
-    S.draft[k] = v; const inp = view.querySelector(`[data-k="${k}"]`); if (inp) inp.value = v; b.remove();
-    const top = $('#sgTop'); if (top && !top.querySelector('[data-sg]')) top.remove();
-  });
-  (root || view).querySelectorAll('[data-sgeq]').forEach(b => b.onclick = () => { const [ci, j] = b.dataset.sgeq.split(':').map(Number); sgApplyEq(ci, [j]); const y = window.scrollY; renderForm(); window.scrollTo(0, y); });
-  (root || view).querySelectorAll('[data-sgeqall]').forEach(b => b.onclick = () => { const ci = +b.dataset.sgeqall; const e = empHist().ct.get(normName((S.draft.contractors[ci].name || '').trim())); if (!e) return; sgApplyEq(ci, e.rows.map((_, j) => j)); const y = window.scrollY; renderForm(); window.scrollTo(0, y); });
-}
-const dlOpts = (arr) => arr.slice(0, 40).map(v => `<option value="${esc(v)}">`).join('');
-
 function renderForm() {
   if (S.role !== 'employee') {
     view.innerHTML = `<div class="card"><h2>التقارير بتتكتب من الموظف</h2>
@@ -915,7 +832,6 @@ function renderForm() {
       <button class="btn ghost small" id="cancelEdit" style="margin-top:8px">إلغاء التعديل</button></div>` : ''}
     <div class="card">
       <h2><span class="n">١</span> بيانات التقرير</h2>
-      ${sgTopBar()}
       <div class="grid">
         <div class="field"><label>التاريخ</label><input type="date" data-k="date" value="${esc(d.date)}"></div>
         <div class="field"><label>الوردية</label>
@@ -925,9 +841,9 @@ function renderForm() {
           </div>
         </div>
         <div class="field"><label>اسم الباخرة / مكان العمل</label><input data-k="place" list="dlPlace" value="${esc(d.place)}" placeholder="مثال: رصيف ٤ – الباخرة ..."><datalist id="dlPlace">${Array.from(new Set((S.reports || []).map(r => String(r.place || '').trim()).filter(Boolean))).map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
-        <div class="field"><label>العميل</label><input data-k="client" list="dlClient" autocomplete="off" value="${esc(d.client)}" placeholder="اسم العميل"><datalist id="dlClient">${dlOpts(S.role === 'employee' ? empHist().F.client : [])}</datalist></div>
-        <div class="field"><label>نوع البضاعة</label><input data-k="cargo" list="dlCargo" autocomplete="off" value="${esc(d.cargo)}" placeholder="خردة / حبوب / يوريا..."><datalist id="dlCargo">${dlOpts(S.role === 'employee' ? empHist().F.cargo : [])}</datalist></div>
-        <div class="field"><label>مشرف الوردية</label><input data-k="supervisor" list="dlSup" autocomplete="off" value="${esc(d.supervisor)}" placeholder="اسم المشرف"><datalist id="dlSup">${dlOpts(S.role === 'employee' ? empHist().F.supervisor : [])}</datalist></div>
+        <div class="field"><label>العميل</label><input data-k="client" value="${esc(d.client)}" placeholder="اسم العميل"></div>
+        <div class="field"><label>نوع البضاعة</label><input data-k="cargo" value="${esc(d.cargo)}" placeholder="خردة / حبوب / يوريا..."></div>
+        <div class="field"><label>مشرف الوردية</label><input data-k="supervisor" value="${esc(d.supervisor)}" placeholder="اسم المشرف"></div>
         <div class="field"><label>عدد المعدات</label><input data-k="equipCount" value="${esc(d.equipCount || '')}" placeholder="مثال: ٥ حفارات"></div>
       </div>
     </div>
@@ -988,7 +904,6 @@ function renderForm() {
     if (d.contractors.length === 1) { toast('لازم مقاول واحد على الأقل'); return; }
     d.contractors.splice(+b.dataset.delc, 1); renderForm();
   });
-  wireSg();
   initSig();
   $('#submitBtn').onclick = reviewReport;
   if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { const was = S.draft.editingStatus; S.draft = newDraft(); S.tab = was === 'draft' ? 'mine' : 'rejected'; renderChrome(); render(); };
@@ -1002,15 +917,12 @@ function contractorCard(c, ci) {
         ${ci > 0 ? `<button class="del" data-delc="${ci}">حذف المقاول</button>` : ''}
       </div>
       <div class="field"><label>اسم المقاول</label><input data-k="c.${ci}.name" list="dlContr" value="${esc(c.name)}" placeholder="اسم المقاول"><datalist id="dlContr">${contractorsAll().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
-      <div id="sgEq${ci}" style="margin:6px 0">${sgEqBar(ci)}</div>
       <div style="height:8px"></div>
       ${c.rows.map((r, ri) => equipmentCard(r, ci, ri)).join('')}
       <button class="btn ghost small" data-addrow="${ci}" style="width:100%">+ إضافة معدة</button>
     </div>`;
 }
 
-function sgCodes(ci) { if (S.role !== 'employee') return ''; const e = empHist().ct.get(normName(((S.draft.contractors[ci] || {}).name || '').trim())); const arr = [...(e ? e.codes.size ? empHist().rank(e.codes) : [] : []), ...empHist().allCodes]; return dlOpts([...new Set(arr)]); }
-function sgTypes(ci) { if (S.role !== 'employee') return ''; const e = empHist().ct.get(normName(((S.draft.contractors[ci] || {}).name || '').trim())); const arr = [...(e && e.types.size ? empHist().rank(e.types) : []), ...empHist().allTypes]; return dlOpts([...new Set(arr)]); }
 function equipmentCard(r, ci, ri) {
   const regs = (S.equipment || []).filter(e => normName(e.contractor) === normName((S.draft.contractors[ci].name || '').trim()));
   const h = rowCalc(r, undefined);
@@ -1020,9 +932,9 @@ function equipmentCard(r, ci, ri) {
       <div class="grid">
         ${regs.length ? `<div class="field" style="grid-column:1/-1"><label>المعدة (من معدات المقاول)</label>
           <select data-k="c.${ci}.r.${ri}.eqId"><option value="">— معدة غير مسجلة (اكتب يدوي) —</option>${regs.map(e => `<option value="${esc(e.id)}" ${r.eqId === e.id ? 'selected' : ''}>${esc(e.name)}${e.type && e.type !== e.name ? ' · ' + esc(e.type) : ''}${e.code ? ' · ' + esc(e.code) : ''}</option>`).join('')}</select></div>` : ''}
-        ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">المعدة: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>المعدة</label><input data-k="c.${ci}.r.${ri}.type" list="dlTy${ci}" autocomplete="off" value="${esc(r.type)}" placeholder="مثال: حفار كوماتسو 200"><datalist id="dlTy${ci}">${sgTypes(ci)}</datalist></div>
+        ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">المعدة: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>المعدة</label><input data-k="c.${ci}.r.${ri}.type" value="${esc(r.type)}" placeholder="مثال: حفار كوماتسو 200"></div>
       `}
-        <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" list="dlCd${ci}" autocomplete="off" value="${esc(r.code)}" placeholder="مثال: 10"><datalist id="dlCd${ci}">${sgCodes(ci)}</datalist></div>
+        <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" value="${esc(r.code)}" placeholder="مثال: 10"></div>
         <div class="field" style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;background:#fff8e6;border:1px solid #f0c36d;border-radius:12px;padding:10px"><input type="checkbox" data-k="c.${ci}.r.${ri}.noDriver" ${r.noDriver ? 'checked' : ''} style="width:20px;height:20px;flex:0 0 auto;margin:0"> <span>انتظار بدون سائق — المعدة ماشتغلتش: بتتحسب بسعر «بدون سائق» مبلغ مقطوع مرة واحدة من غير أي ساعات</span></label></div>
         ${r.noDriver ? '' : `
         <div class="field"><label>بداية التشغيل</label><input data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}" placeholder="مثال: ٨ ص"></div>
@@ -1043,8 +955,6 @@ function onFormInput(e) {
   if (!k) return;
   const path = k.split('.').map(p => p === 'r' ? 'rows' : p === 'c' ? 'contractors' : p).join('.');
   setPath(S.draft, path, t.type === 'checkbox' ? t.checked : t.value);
-  const mn = k.match(/^c\.(\d+)\.name$/);
-  if (mn) { const box = document.getElementById('sgEq' + mn[1]); if (box) { box.innerHTML = sgEqBar(+mn[1]); wireSg(box); } }
   const mm = k.match(/^c\.(\d+)\.r\.(\d+)\./);
   if (mm && t.closest('.eq')) {
     const r = S.draft.contractors[+mm[1]].rows[+mm[2]], c = rowCalc(r), box = t.closest('.eq');
@@ -3685,37 +3595,4 @@ view.addEventListener('input', (e) => {
   await api.init();
   paintConn();
   render();
-})();
-
-// تحديث تلقائي: يفحص نسخة الملفات، ولا يعيد التحميل أبداً وفيه كتابة أو تقرير مفتوح
-(function autoUpdate() {
-  let base = null, pending = false, banner = null;
-  const getV = async () => { try { const r = await fetch('/api/version', { cache: 'no-store' }); const j = await r.json(); return j.v || null; } catch (e) { return null; } };
-  const busy = () => {
-    const el = document.activeElement;
-    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
-    const md = document.getElementById('modal'); if (md && !md.hidden) return true;
-    try { if (S.role === 'employee' && S.draft && (S.tab === 'new' || S.draft.editingId) && JSON.stringify(S.draft) !== JSON.stringify(newDraft())) return true; } catch (e) { return true; }
-    try { if (JSON.parse(localStorage.getItem('eq_offq') || '[]').length) return true; } catch (e) { /* ignore */ }
-    return false;
-  };
-  const showBanner = () => {
-    if (banner) return;
-    banner = document.createElement('div');
-    banner.style.cssText = 'position:fixed;left:10px;right:10px;bottom:10px;z-index:9999;background:#0d2b45;color:#fff;padding:10px 12px;border-radius:10px;display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:11pt';
-    banner.innerHTML = '<span>فيه تحديث جديد للتطبيق (هيتحدث لوحده بعد ما تخلّص)</span><button style="background:#fff;color:#0d2b45;border:0;border-radius:8px;padding:6px 12px;font-family:inherit;font-weight:700">حدّث دلوقتي</button>';
-    banner.querySelector('button').onclick = () => location.reload();
-    document.body.appendChild(banner);
-  };
-  const check = async () => {
-    const v = await getV(); if (!v) return;
-    if (base === null) { base = v; return; }
-    if (v === base) return;
-    pending = true;
-    if (!busy()) location.reload(); else showBanner();
-  };
-  getV().then(v => { base = v; });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(check, 400); });
-  setInterval(() => { if (document.visibilityState === 'visible') check(); }, 300000);
-  setInterval(() => { if (pending && !busy()) location.reload(); }, 15000);
 })();
