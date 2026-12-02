@@ -185,6 +185,10 @@ const api = {
     this.closings = async () => call('GET', '/api/closings');
     this.closeContractor = async (contractor, kind) => { const r = await call('POST', '/api/close-contractor', { contractor, kind }); S.weeks = null; await this.refresh(); return r; };
     this.ndClose = async (contractor, month) => { const r = await call('POST', '/api/nd-close', { contractor, month }); S.weeks = null; await this.refresh(); return r; };
+    this.dbLink = async () => call('GET', '/api/dblink');
+    this.dbLinkSave = async (b) => call('POST', '/api/dblink', b);
+    this.dbLinkTest = async () => call('POST', '/api/dblink/test');
+    this.dbLinkMigrate = async () => call('POST', '/api/dblink/migrate');
     this.reopenClosing = async (id) => { await call('POST', '/api/reopen-closing', { id }); S.weeks = null; await this.refresh(); };
     this.payClosing = async (id, paid) => { await call('POST', '/api/pay-closing', { id, paid }); S.weeks = null; await this.refresh(); };
     this.allReports = async () => call('GET', '/api/reports?all=1');
@@ -2934,6 +2938,60 @@ async function renderContractorsInner() {
   $('#cmXls').onclick = () => { const one = onlyCt(inM, ct.name); if (!one.length) return toast('مفيش تقارير في الشهر ده'); exportContractorsXlsx(one, `${ct.name} · ${lbl}`, `month-${m}-${ct.name}.xlsx`, { splitND: true }); toast('نزل إكسل ' + ct.name); };
 }
 
+/* تاب الربط بسيرفر (للمسؤول بس): حفظ بيانات الاتصال + اختبار + ترحيل مع تحقق */
+function renderDbLink() {
+  view.innerHTML = `
+    <div class="card"><h2><span class="n">⇄</span> الربط بسيرفر</h2>
+      <p class="hint" style="margin:-4px 0 0">ربط النظام بسيرفر قاعدة بيانات خارجي (PostgreSQL أو Oracle). البيانات بتتكتب هنا وتتحفظ على السيرفر — مش بتتبعت في أي شات. الترحيل بينسخ كل الجداول للسيرفر الجديد ويتحقق منها صف بصف، <b>ومش بيمسح ولا بيوقف السيرفر الحالي</b> — هو فضل الاحتياطي.</p></div>
+    <div class="card" id="dlBody"><div class="empty">جاري التحميل…</div></div>`;
+  api.dbLink().then(({ cfg, report }) => {
+    const el = document.getElementById('dlBody'); if (!el || S.tab !== 'dblink') return;
+    const repRows = (report && report.tables || []).filter(t => !t.skipped).map(t => `<tr><td>${esc(t.table)}</td><td class="nw">${t.source}</td><td class="nw">${t.target}</td><td>${t.ok ? '✓ مطابق' : '✗ غير مطابق'}</td></tr>`).join('');
+    el.innerHTML = `
+      <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">
+        <div class="field"><label>نوع القاعدة</label><select id="dlType"><option value="postgres" ${cfg && cfg.type === 'postgres' ? 'selected' : ''}>PostgreSQL</option><option value="oracle" ${cfg && cfg.type === 'oracle' ? 'selected' : ''}>Oracle</option></select></div>
+        <div class="field"><label>العنوان (Host/IP)</label><input id="dlHost" value="${esc(cfg ? cfg.host : '')}" placeholder="مثال: 10.0.0.5 أو db.company.local" autocomplete="off"></div>
+        <div class="field"><label>المنفذ (Port)</label><input id="dlPort" value="${esc(cfg ? cfg.port : '')}" placeholder="5432 / 1521" autocomplete="off"></div>
+        <div class="field"><label>اسم القاعدة / الخدمة</label><input id="dlDb" value="${esc(cfg ? cfg.database : '')}" placeholder="اسم قاعدة البيانات أو الـService" autocomplete="off"></div>
+        <div class="field"><label>المستخدم</label><input id="dlUser" value="${esc(cfg ? cfg.username : '')}" autocomplete="off"></div>
+        <div class="field"><label>كلمة السر</label><input id="dlPass" type="password" value="" placeholder="${cfg && cfg.hasPassword ? 'محفوظة — سيبها فاضية لو مش هتغيرها' : ''}" autocomplete="new-password"></div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn small" id="dlSave">حفظ البيانات</button>
+        <button class="btn small gold" id="dlTest">اختبار الاتصال</button>
+        <button class="btn small gold" id="dlMig">بدء الترحيل والتحقق</button>
+      </div>
+      <div id="dlMsg" style="margin-top:8px"></div>
+      ${report ? `<div class="card" style="background:var(--soft,#f8fafc);margin-top:10px"><b>آخر ترحيل:</b> ${fmtDate(String(report.at).slice(0, 10))} ${String(report.at).slice(11, 16)} · ${report.ok ? '<span class="badge conf">ناجح ومطابق ✓</span>' : '<span class="badge" style="background:#fee2e2;color:#b91c1c">فيه عدم تطابق</span>'} · ${report.ms} مللي ثانية
+        <div class="tblwrap" style="margin-top:6px"><table class="ctnd"><thead><tr><th>الجدول</th><th>صفوف النظام</th><th>صفوف السيرفر</th><th>الحالة</th></tr></thead><tbody>${repRows}</tbody></table></div></div>` : ''}
+      <div class="hint" style="margin-top:10px">التفعيل النهائي (نقل التشغيل الفعلي للسيرفر الجديد) بيتم بعد نجاح الترحيل على سيرفر الشركة ومراجعة تقرير التحقق مع الـIT. لحد ما ده يحصل، النظام شغال على قاعدته الحالية والترحيل بيجهز النسخة بس.</div>`;
+    const msg = (h) => { const m = document.getElementById('dlMsg'); if (m) m.innerHTML = h; };
+    document.getElementById('dlSave').onclick = async () => {
+      const b = { type: document.getElementById('dlType').value, host: document.getElementById('dlHost').value, port: document.getElementById('dlPort').value, database: document.getElementById('dlDb').value, username: document.getElementById('dlUser').value, password: document.getElementById('dlPass').value };
+      try { await api.dbLinkSave(b); toast('اتحفظت بيانات الاتصال'); render(); } catch (e) { toast(e.message || 'مشكلة'); }
+    };
+    document.getElementById('dlTest').onclick = async () => {
+      msg('<span class="hint">جاري اختبار الاتصال…</span>');
+      try {
+        const r = await api.dbLinkTest();
+        msg(r.ok ? `<div class="card" style="background:#f0fdf4;border:1px solid #86efac">✓ الاتصال ناجح — ${esc(String(r.version).slice(0, 120))}</div>` : `<div class="card" style="background:#fef2f2;border:1px solid #fca5a5">✗ فشل الاتصال: ${esc(r.error || '')}</div>`);
+      } catch (e) { msg(`<div class="card" style="background:#fef2f2">✗ ${esc(e.message || 'مشكلة')}</div>`); }
+    };
+    document.getElementById('dlMig').onclick = () => {
+      confirmBox('بدء الترحيل؟ هينسخ كل الجداول (التقارير والمعدات والمستخدمين والتقفيلات) للسيرفر الجديد ويتحقق منها صف بصف. السيرفر الحالي مش بيتمس ولا بيتوقف.').then(async (ok) => {
+        if (!ok) return;
+        msg('<span class="hint">جاري الترحيل والتحقق… ممكن ياخد دقيقة للبيانات الكبيرة</span>');
+        try {
+          const rep = await api.dbLinkMigrate();
+          if (rep.fatal) { msg(`<div class="card" style="background:#fef2f2">✗ فشل الترحيل: ${esc(rep.fatal)}</div>`); return; }
+          toast(rep.ok ? 'الترحيل نجح وكل الجداول مطابقة ✓' : 'الترحيل تم لكن فيه عدم تطابق — راجع الجدول');
+          render();
+        } catch (e) { msg(`<div class="card" style="background:#fef2f2">✗ ${esc(e.message || 'مشكلة')}</div>`); }
+      });
+    };
+  }).catch(() => { const el = document.getElementById('dlBody'); if (el) el.innerHTML = '<div class="empty">مشكلة في تحميل الإعدادات</div>'; });
+}
+
 /* كشف معدات بدون سائق للطباعة (نفس شكل شيت بدون سائق في صفحة الشهر) */
 function ndStatementSheet(st, label, meta) {
   const tot = st.rows.reduce((a, r) => a + r.net, 0);
@@ -3489,6 +3547,7 @@ function render() {
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
   else if (S.tab === 'archived') { if (S.role === 'accounting' || S.role === 'admin') renderArchived(); else renderForm(); }
   else if (S.tab === 'vault') renderVault();
+  else if (S.tab === 'dblink') { if (S.role === 'admin') renderDbLink(); else renderHome(); }
   else if (S.tab === 'admin') { if (adminSession()) renderAdminPanel(); else renderAdminLogin(); }
   view.querySelectorAll('input:not([autocomplete])').forEach(i => { i.setAttribute('autocomplete', 'off'); i.setAttribute('autocorrect', 'off'); i.setAttribute('autocapitalize', 'off'); i.setAttribute('spellcheck', 'false'); });
 }
