@@ -438,7 +438,7 @@ function rateOfRow(r, cname) {
   if (fr && num(fr.work)) return fr;
   const pool = (S.equipment || []).filter(x => x.work != null && (!cname || normName(x.contractor) === normName(cname)));
   const cand = { name: (eqName(r) || r.type || '').trim(), code: r.code || '' };
-  const m = pool.find(x => sameEquip(x, cand));
+  const m = pool.find(x => sameEquip(x, cand)) || resolveEqFor(cname, r);
   if (m) return { work: m.work, wait: m.wait, waitND: m.wait_nd ?? m.waitND };
   if (fr) return fr;
   return { work: 0, wait: 0 };
@@ -447,6 +447,52 @@ const noDrvOf = (r) => !!r.noDriver || /بدون\s*سائق/.test(String(r.note 
 const typesAll = () => Array.from(new Set((S.equipment || []).map(e => e.type).filter(Boolean)));
 const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const normName = (s) => normDig(s).replace(/\s+/g, '').toLowerCase();
+/* مفتاح مطابقة المعدات: أرقام عربية/هندية، أشكال الحروف العربية، المسافات والرموز، حالة الحروف */
+const eqKey = (s) => normDig(String(s ?? ''))
+  .replace(/[\u064B-\u0652\u0640\u0670]/g, '')
+  .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+  .replace(/\u0649/g, '\u064A').replace(/\u0626/g, '\u064A')
+  .replace(/\u0624/g, '\u0648').replace(/\u0629/g, '\u0647')
+  .replace(/[^\p{L}\p{N}]+/gu, '')
+  .toLowerCase();
+function levDist(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n; if (!n) return m;
+  const d = [];
+  for (let i = 0; i <= m; i++) { d.push(new Array(n + 1).fill(0)); d[i][0] = i; }
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+    const c = a[i - 1] === b[j - 1] ? 0 : 1;
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[m][n];
+}
+/* مطابقة صف مع معدة مسجلة للمقاول: كود → مفتاح → احتواء → غلطة حرف واحدة (وحيدة) */
+function resolveEqFor(cname, row) {
+  const pool = (S.equipment || []).filter(e => normName(e.contractor) === normName(cname || ''));
+  if (!pool.length) return null;
+  const sameRates = (arr) => arr.every(e => num(e.work) === num(arr[0].work) && num(e.wait) === num(arr[0].wait));
+  const xc = nzCode(row && row.code);
+  if (xc) { const byCode = pool.filter(e => nzCode(e.code) === xc); if (byCode.length === 1) return byCode[0]; if (byCode.length > 1 && sameRates(byCode)) return byCode[0]; }
+  const key = eqKey(eqName(row) || (row && row.type) || '');
+  if (!key) return null;
+  const exact = pool.filter(e => eqKey(e.name) === key);
+  if (exact.length) return exact.length === 1 ? exact[0] : (sameRates(exact) ? exact[0] : null);
+  if (key.length >= 3) {
+    const loose = pool.filter(e => { const k = eqKey(e.name); return k && k.length >= 3 && (k.endsWith(key) || key.endsWith(k)); });
+    if (loose.length === 1) return loose[0];
+    if (loose.length > 1) return sameRates(loose) ? loose[0] : null;
+  }
+  const near = pool.map(e => ({ e, k: eqKey(e.name) })).filter(x => x.k.length >= 4).map(x => ({ e: x.e, d: levDist(key, x.k) })).filter(x => x.d <= 1);
+  if (near.length) {
+    const best = Math.min(...near.map(x => x.d));
+    const top = near.filter(x => x.d === best).map(x => x.e);
+    if (top.length === 1) return top[0];
+    if (sameRates(top)) return top[0];
+  }
+  return null;
+}
 const nzCode = (c) => { const d = normDig(String(c ?? '').trim()); return d && d !== '0' ? d : ''; };
 const upLat = (s) => String(s ?? '').replace(/[a-z]/g, ch => ch.toUpperCase());
 const ctKey = (n) => normName(n || '') || 'بدون اسم';
@@ -462,7 +508,8 @@ document.addEventListener('input', (e) => {
 const sameEquip = (a, b) => {
   const ac = nzCode(a.code), bc = nzCode(b.code);
   if (ac && bc) return ac === bc;
-  return normName(a.name) === normName(b.name);
+  if (normName(a.name) === normName(b.name)) return true;
+  return !!eqKey(a.name) && eqKey(a.name) === eqKey(b.name);
 };
 function reportDerived() {
   const m = new Map();
@@ -638,7 +685,7 @@ function findDupGroups(reps) {
     for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
       const bk = [r.date, r.shift, normName(c.name || ''), noDrvOf(x) ? 'nd' : 'reg'].join('|');
       if (!buckets.has(bk)) buckets.set(bk, []);
-      buckets.get(bk).push({ r, cname: c.name, eq: eqName(x).trim(), codeKey: nzCode(x.code).toLowerCase(), nameKey: normName(eqName(x)), work: +rowCalc(x, c.name).work || 0 });
+      buckets.get(bk).push({ r, cname: c.name, eq: eqName(x).trim(), codeKey: nzCode(x.code).toLowerCase(), nameKey: eqKey(eqName(x)), eqId: x.eqId || '', work: +rowCalc(x, c.name).work || 0 });
     }
   }
   const out = [];
@@ -648,8 +695,11 @@ function findDupGroups(reps) {
     for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
       const a = items[i], b = items[j];
       if (a.r.id === b.r.id) continue;
+      /* كودين مختلفين = معدتين مختلفتين حتى لو الاسم واحد (زي معدتين بنفس الموديل) */
+      const codesConflict = a.codeKey && b.codeKey && a.codeKey !== b.codeKey;
+      const idsConflict = a.eqId && b.eqId && a.eqId !== b.eqId;
       const codeMatch = a.codeKey && b.codeKey && a.codeKey === b.codeKey;
-      const nameMatch = a.nameKey && a.nameKey === b.nameKey;
+      const nameMatch = !codesConflict && !idsConflict && a.nameKey && a.nameKey === b.nameKey;
       if (codeMatch || nameMatch) parent[find(i)] = find(j);
     }
     const cl = new Map();
@@ -1060,6 +1110,21 @@ function onFormInput(e) {
     const mm2 = k.match(/^c\.(\d+)\.r\.(\d+)\./);
     if (mm2 && t.checked) { const rr = S.draft.contractors[+mm2[1]].rows[+mm2[2]]; if (!(rr.note || '').trim()) rr.note = 'انتظار بدون سائق'; }
     const y = window.scrollY; render(); window.scrollTo(0, y);
+  }
+  const meq = k.match(/^c\.(\d+)\.r\.(\d+)\.(type|model|code)$/);
+  if (meq) {
+    const ci = +meq[1], ri = +meq[2];
+    const row = S.draft.contractors[ci] && S.draft.contractors[ci].rows[ri];
+    const cname = (S.draft.contractors[ci] && S.draft.contractors[ci].name || '').trim();
+    if (row && !row.eqId) {
+      const hit = resolveEqFor(cname, row);
+      if (hit) {
+        row.eqId = hit.id;
+        if (!String(row.code || '').trim() && hit.code) row.code = hit.code;
+        const sel = document.querySelector(`select[data-k="c.${ci}.r.${ri}.eqId"]`);
+        if (sel) sel.value = hit.id;
+      }
+    }
   }
   if (/\.eqId$/.test(k)) {
     const e = eqOf(t.value), base = path.replace(/eqId$/, '');
@@ -1817,6 +1882,7 @@ async function exportContractorsXlsx(reps, subtitle, fname, opts) {
 
 function reportCard(r) {
   const t = r.totals || totalsOf(r);
+  const eqFlag = (r.contractors || []).some(c => (c.rows || []).some(x => x.eqReview));
   const contractors = (r.contractors || []).map(c => c.name).filter(Boolean).join(' · ');
   const equipCount = (r.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
   return `
@@ -1825,7 +1891,7 @@ function reportCard(r) {
       <div class="body">
         <div class="t">${esc(contractors || 'بدون مقاول')}</div>
         <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.employee?.name || '')} · ${equipCount} معدة</div>
-        <div class="m">ساعات العمل ${fmt(t.work)} · انتظار ${fmt(t.wait)}${seesMoney() ? ` · <b>${fmt(t.money)} ج</b>` : ''}</div>
+        <div class="m">ساعات العمل ${fmt(t.work)} · انتظار ${fmt(t.wait)}${seesMoney() ? ` · <b>${fmt(t.money)} ج</b>` : ''}${eqFlag ? ' · <span style="color:#912018;font-weight:700">⚠ معدة غير مؤكدة</span>' : ''}</div>
       </div>
       ${statusBadge(r.status, r)}
     </div>`;
@@ -1841,7 +1907,7 @@ function openReport(id) {
     <div style="margin-top:10px"><b>${esc(c.name || 'بدون اسم')}</b>
       <table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px;">
         <tr style="background:#f1f5f9"><th style="${tdS}">المعدة</th><th style="${tdS}">مكان العمل</th><th style="${tdS}">الكود</th><th style="${tdS}">عمل</th><th style="${tdS}">انتظار</th><th style="${tdS}">خصم</th><th style="${tdS}">توقف</th>${moneyCols ? `<th style="${tdS}">سعر الساعة</th><th style="${tdS}">سعر الانتظار</th><th style="${tdS}">المستحق</th>` : ''}<th style="${tdS}">ملاحظات</th></tr>
-        ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}</td><td style="${tdS}">${esc((r.place || '—').trim())}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}">${fmt(cc.waitRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
+        ${(c.rows || []).map(x => { const cc = rowCalc(x, c.name); return `<tr><td style="${tdS}">${esc(eqName(x))}${x.eqTyped ? `<div style="font-size:10.5px;color:#475569">اتكتب: ${esc(x.eqTyped)}</div>` : ''}${x.eqFuzzy ? `<div style="font-size:10.5px;color:#92400e">مطابقة تقريبية: ${esc(x.eqFuzzy)}</div>` : ''}${x.eqReview ? `<div style="font-size:10.5px;color:#912018">معدة غير مؤكدة — راجع الكتابة</div>` : ''}${x.eqType && eqKey(x.eqType) !== eqKey(x.type) ? `<div style="font-size:10.5px;color:#0f766e">النوع من السجل: ${esc(x.eqType)}</div>` : ''}</td><td style="${tdS}">${esc((r.place || '—').trim())}</td><td style="${tdS}">${esc(x.code)}</td><td style="${tdS}">${fmt(cc.work)}</td><td style="${tdS}">${fmt(cc.wait)}</td><td style="${tdS}">${fmt(cc.discH)}</td><td style="${tdS}">${fmt(num(x.stop))}</td>${moneyCols ? `<td style="${tdS}">${fmt(cc.dispRate)}</td><td style="${tdS}">${fmt(cc.waitRate)}</td><td style="${tdS}"><b>${fmt(Math.round(cc.money))}</b></td>` : ''}<td style="${tdS}">${(noDrvOf(x) ? '[انتظار بدون سائق] ' : '') + esc(x.note || '')}</td></tr>`; }).join('')}
       </table>
     </div>`).join('');
   const money = seesMoney() ? `<p><b>المستحق: ${fmt(t.money)} جنيه</b></p>` : '';
