@@ -454,3 +454,16 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
 .rep.alrt .seq{width:26px;min-width:26px;padding:5px 0;font-size:12px;flex:none}
 .rep.alrt .t{white-space:normal;overflow:visible;text-overflow:clip;font-size:13px;line-height:1.65;font-weight:700}
 .rep.alrt .body{min-width:0}
+
+/* ---------- صفوف «الملغي» و«المراجعة»: النص والشارات كاملة على أضيق موبايل ---------- */
+.rep.revrow{align-items:flex-start}
+.rep.revrow .t{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.75}
+.rep.revrow .t .badge{display:inline-block;white-space:normal;margin-inline-start:4px;vertical-align:middle}
+.rev-acts{display:flex;flex-direction:column;gap:4px;flex:none}
+.rev-acts .btn{white-space:normal;line-height:1.35;text-align:center}
+@media (max-width:560px){
+  .rep.revrow{flex-wrap:wrap}
+  .rev-acts{flex-basis:100%;flex-direction:row;gap:6px;margin-top:8px}
+  .rev-acts .btn{flex:1;min-width:0;font-size:12.5px;padding:9px 6px}
+  .rep.revrow .seq{align-self:flex-start}
+}
