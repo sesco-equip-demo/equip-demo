@@ -1,0 +1,20 @@
+# نشر تلقائي على Render مع كل تعديل يوصل main.
+# Render's webhook من GitHub مش بيوصل (كل الديبلويات كانت Manual)، فبنستخدم Deploy Hook
+# متخزن في GitHub Secret باسم RENDER_DEPLOY_HOOK — مش مكتوب في الريبو.
+name: Deploy to Render
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy
+        run: |
+          code=$(curl -sS -o /tmp/out.txt -w '%{http_code}' -X POST "${{ secrets.RENDER_DEPLOY_HOOK }}")
+          echo "HTTP $code"
+          cat /tmp/out.txt; echo
+          case "$code" in 200|201|202) echo "deploy triggered";; *) echo "deploy hook failed"; exit 1;; esac
