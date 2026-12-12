@@ -1,0 +1,21 @@
+# تقفيل ورديات الموظفين الأوتوماتيك الساعة ٨:٣٠ بتوقيت القاهرة (٠٦:٣٠ UTC)
+# بيضرب اللينك الحي كل يوم، وكمان ممكن تشغّله بإيدك من تاب Actions → Auto-close shifts → Run workflow.
+name: Auto-close shifts
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  autoclose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger auto-close
+        run: |
+          for i in 1 2 3; do
+            echo "attempt $i"
+            OUT=$(curl -sS --max-time 90 -X POST "https://sesco-equip-demo.onrender.com/api/autoclose" -H 'Content-Type: application/json' -d '{}') && { echo "$OUT"; break; }
+            sleep 30
+          done
+          echo "$OUT" | grep -q '"ok":true' || { echo "auto-close did not report ok"; exit 1; }
