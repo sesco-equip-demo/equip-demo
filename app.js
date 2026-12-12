@@ -708,7 +708,7 @@ function renderHome() {
     ).sort((a, b) => b.seq - a.seq).slice(0, 8);
   }
   const recent = all.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || b.seq - a.seq).slice(0, 5);
-  const rowH = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '—')}</div></div>${statusBadge(r.status)}</div>`;
+  const rowH = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '—')}</div></div>${statusBadge(r.status, r)}</div>`;
   view.innerHTML = `
     <div class="card"><h2><span class="n">ر</span> الرئيسية</h2>
       <div class="field" style="margin:0"><input id="homeQ" value="${esc(S.homeQ || '')}" placeholder="بحث سريع: رقم تقرير، كود معدة، اسم مقاول أو معدة، مكان…"></div></div>
@@ -737,7 +737,9 @@ function renderDupInList() {
   const allGroups = findDupGroups(all);
   let groups = allGroups;
   if (ct) groups = groups.filter(g => normName(g[0].cname || '') === normName(ct));
-  groups.sort((a, b) => b[0].r.seq - a[0].r.seq);
+  const grpDate = (g) => String(g[0].r.date || '');
+  const grpSeq = (g) => Math.max(...g.map(z => z.r.seq || 0));
+  groups = groups.slice().sort((a, b) => grpDate(b).localeCompare(grpDate(a)) || grpSeq(b) - grpSeq(a));
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
       <div><h2 style="margin:0">التقارير</h2>
@@ -749,12 +751,13 @@ function renderDupInList() {
       <button class="btn small gold" style="flex:1">التقارير المكررة ${allGroups.length ? `<span class="pill">${allGroups.length}</span>` : ''}</button></div>
     ${ct ? `<div class="card" style="padding:10px;display:flex;align-items:center;justify-content:space-between;gap:8px"><b>المقاول: «${esc(ct)}»</b><button class="btn small ghost" id="dupAll">كل المقاولين</button></div>` : ''}
     <div class="card" style="padding:10px"><p class="hint" style="margin:0">المجموعة = نفس المقاول + نفس المعدة (بالكود أو بالاسم) + نفس التاريخ + نفس الوردية. نفس المعدة في وردية تانية في نفس اليوم مش تكرار. اعتمد التقرير الصحيح والباقي هيتحذف، أو احذف تقرير بعينه، أو رجّع المجموعة للموظف يختار. كل حركة بتتسجل في سجل الحركات.</p></div>
+    ${groups.length ? `<div class="card" style="padding:10px"><div class="hint" style="margin:0">${groups.length} مجموعة مكررة · مرتبة بالأحدث الأول (تاريخ التقرير ثم رقم التقرير)</div></div>` : ''}
     ${groups.length ? groups.map(g => {
       const returned = g.some(z => z.r.status === 'dup_returned');
       const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
       return `<div class="card"><h2>${esc(g[0].eq)} · ${fmtDate(g[0].r.date)} · ${shiftLabel(g[0].r)} · ${esc(g[0].r.place || '')}</h2>
         <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة</p>
-        ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد التقرير</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div></div>`).join('')}
+        ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status, z.r)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد التقرير</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div></div>`).join('')}
         <button class="btn small" data-dupret="${g.map(z => z.r.id).join(',')}" ${returned ? 'disabled' : ''} style="width:100%;margin-top:6px">${returned ? 'اترجعت للموظف ✓ مستني اختياره' : 'رجّع المجموعة للموظف يختار الصحيح'}</button>
       </div>`; }).join('') : '<div class="card"><div class="empty">مفيش تقارير مكررة هنا. 👌</div></div>'}
   `;
@@ -1267,7 +1270,8 @@ function visibleReports() {
   if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => normName(c.name) === normName(S.me.contractor)));
   return all;
 }
-function statusBadge(s) {
+function statusBadge(s, r) {
+  if (r && r.autoClosed) return `<span class="badge" style="background:#eef2ff;color:#3730a3" title="${r.autoClosedAt ? esc(new Date(r.autoClosedAt).toLocaleString('ar-EG')) : ''}">اتقفل أوتوماتيك</span>`;
   if (s === 'draft') return '<span class="badge">محفوظ · لسه ما اتبعتش</span>';
   if (s === 'confirmed') return '<span class="badge conf">معتمد</span>';
   if (s === 'canceled') return '<span class="badge canc">ملغي</span>';
@@ -1811,7 +1815,7 @@ function reportCard(r) {
         <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.employee?.name || '')} · ${equipCount} معدة</div>
         <div class="m">ساعات العمل ${fmt(t.work)} · انتظار ${fmt(t.wait)}${seesMoney() ? ` · <b>${fmt(t.money)} ج</b>` : ''}</div>
       </div>
-      ${statusBadge(r.status)}
+      ${statusBadge(r.status, r)}
     </div>`;
 }
 function openReport(id) {
@@ -1842,7 +1846,7 @@ function openReport(id) {
     if (r.status !== 'canceled') actions.push(`<button class="btn small danger" id="mCancel">إلغاء التقرير</button>`);
   }
   actions.push(`<button class="btn small ghost" onclick="__closeModal()">إغلاق</button>`);
-  modal(`<h3>تقرير رقم ${fmtSeq(r.seq)} ${statusBadge(r.status)}${arch ? ' <span class="pill" style="background:#475569">مؤرشف</span>' : ''}</h3>
+  modal(`<h3>تقرير رقم ${fmtSeq(r.seq)} ${statusBadge(r.status, r)}${arch ? ' <span class="pill" style="background:#475569">مؤرشف</span>' : ''}</h3>
     <p class="hint">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '')} ${r.client ? '· ' + esc(r.client) : ''}</p>
     ${rowsHTML}
     <p style="margin-top:10px">ساعات العمل: <b>${fmt(t.work)}</b> · الانتظار: <b>${fmt(t.wait)}</b> · الخصم: <b>${fmt(t.discH)} ساعة</b></p>
@@ -2640,7 +2644,7 @@ async function renderArchived() {
     view.innerHTML = `
       <div class="card">
         <h2><span class="n">أ</span> المؤرشف</h2>
-        <p class="hint" style="margin:-4px 0 0">الشهور المقفولة. اضغط على الشهر عشان تفتح تقاريره وكشوف المقاولين بتوعه.</p>
+        <p class="hint" style="margin:-4px 0 0">الشهور المقفولة، الأحدث فوق. اضغط على الشهر عشان تفتح تقاريره وكشوف المقاولين بتوعه.</p>
       </div>
       ${names.length ? names.map(m => {
         const list = reps.filter(r => monthOf(r) === m);
@@ -2657,7 +2661,7 @@ async function renderArchived() {
   list.forEach(r => (r.contractors || []).forEach(c => { const nm = (c.name || '').trim() || 'بدون اسم'; const k = ctKey(nm); if (!ctCnt.has(k)) ctCnt.set(k, { nm, n: 0 }); ctCnt.get(k).n++; }));
   const cts = Array.from(ctCnt.values()).map(v => v.nm).sort((a, b) => a.localeCompare(b, 'ar'));
   const sel = (S.archCt || {})[m] || '';
-  const repRow = (r) => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status)}</div>`;
+  const repRow = (r) => `<div class="rep" data-arch="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${(r.contractors || []).map(c => esc(c.name || '')).join('، ')}</div></div>${statusBadge(r.status, r)}</div>`;
   if (!sel) {
     // شاشة الشهر: قائمة المقاولين بس
     view.innerHTML = `
@@ -2685,6 +2689,7 @@ async function renderArchived() {
     const mFirst = m + '-01', mLast = monthEnd(m);
     const from = S.archFrom || mFirst, to = S.archTo || mLast;
     const shown = base.filter(r => inRange(r, from, to));
+    const shownDesc = shown.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.seq || 0) - (a.seq || 0));
     const label = (from === mFirst && to === mLast) ? monthLabel(m) : periodLabel(from, to);
     view.innerHTML = `
       <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -2698,7 +2703,7 @@ async function renderArchived() {
         <div class="field" style="margin:0"><label>من</label><input type="date" id="archFrom" value="${from}"></div>
         <div class="field" style="margin:0"><label>إلى</label><input type="date" id="archTo" value="${to}"></div></div>
         <button class="btn small ghost" id="archGo" style="margin-top:8px">تطبيق الفترة</button></div>
-      ${shown.length ? shown.map(repRow).join('') : '<div class="card"><div class="empty">مفيش تقارير هنا.</div></div>'}`;
+      ${shownDesc.length ? `<div class="card" style="padding:10px"><div class="hint" style="margin:0">${shownDesc.length} تقرير · مرتبة بالأحدث الأول</div></div>${shownDesc.map(repRow).join('')}` : '<div class="card"><div class="empty">مفيش تقارير هنا.</div></div>'}`;
     $('#archBack2').onclick = () => { S.archCt[m] = null; S.archFrom = ''; S.archTo = ''; render(); window.scrollTo(0, 0); };
     $('#archGo').onclick = () => { S.archFrom = $('#archFrom').value; S.archTo = $('#archTo').value; render(); };
     $('#archXlsCt').onclick = () => {
@@ -3287,12 +3292,31 @@ async function renderClosedStatementsInner() {
     }
     S.clSel = null;
   }
-  const closings = (S.closings || []).map(cl => ({ ...cl, list: cl.kind === 'nd' ? reps.filter(r => ndRowsOfClosing(r, cl.id).length) : reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
+  const allClosings = (S.closings || []).map(cl => ({ ...cl, list: cl.kind === 'nd' ? reps.filter(r => ndRowsOfClosing(r, cl.id).length) : reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
+  /* فلتر الشهر: الكشوف اللي آخر فترة فيها جوه الشهر المختار — الافتراضي «كل الشهور» */
+  const clMonthOf = (cl) => String(cl.to_date || cl.from_date || '').slice(0, 7);
+  const curM = shiftDayISO().slice(0, 7);
+  const prevM = (() => { const [y, mm] = curM.split('-').map(Number); const d = new Date(y, mm - 2, 1); return isoD(d).slice(0, 7); })();
+  if (!S.clScope) S.clScope = 'all';
+  let clPick = '';
+  if (S.clScope === 'month') clPick = curM; else if (S.clScope === 'prev') clPick = prevM; else if (S.clScope === 'pick') clPick = S.clMonth || curM;
+  const closings = clPick ? allClosings.filter(cl => clMonthOf(cl) === clPick) : allClosings;
+  const clScopeLabel = clPick ? monthLabel(clPick) : 'كل الشهور';
+  const clChips = `<div class="card" style="padding:10px">
+      <div class="hint" style="margin:0 0 6px">الكشوف المقفولة: <b>${esc(clScopeLabel)}</b> · ${closings.length} كشف</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+        <button class="btn small ${S.clScope === 'all' ? 'gold' : 'ghost'}" data-clscope="all">كل الشهور</button>
+        <button class="btn small ${S.clScope === 'month' ? 'gold' : 'ghost'}" data-clscope="month">الشهر ده</button>
+        <button class="btn small ${S.clScope === 'prev' ? 'gold' : 'ghost'}" data-clscope="prev">الشهر اللي فات</button>
+      </div>
+      <div class="field" style="margin:0"><label>شهر معيّن</label><input type="month" id="clMonthPick" value="${esc(S.clMonth || '')}"></div>
+    </div>`;
   const netOf = (cl) => { const stt = statementsIn(cl.list, cl.kind === 'nd' ? { onlyND: true } : { skipND: true }).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
   const clCard = (cl) => `<div class="rep" data-cl="${cl.id}"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} <span class="badge" style="background:#e0f2fe;color:#075985">${cl.kind === 'nd' ? 'تقفيل بدون سائق' : cl.kind === 'monthly' ? 'تقفيل شهري' : 'تقفيل أسبوعي'}</span> ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(netOf(cl))} ج · اتقفل ${fmtDate(String(cl.closed_at || '').slice(0, 10))}</div></div><span style="color:var(--muted)">‹</span></div>`;
   if (S.closedCt) {
     const nm = S.closedCt;
-    const mine = closings.filter(cl => normName(cl.contractor) === normName(nm));
+    const mine = allClosings.filter(cl => normName(cl.contractor) === normName(nm))
+      .sort((a, b) => String(b.closed_at || '').localeCompare(String(a.closed_at || '')) || (b.id || 0) - (a.id || 0));
     if (!mine.length) { S.closedCt = null; }
     else {
       const tot = mine.reduce((s, cl) => s + netOf(cl), 0);
@@ -3311,19 +3335,24 @@ async function renderClosedStatementsInner() {
   const byCt = new Map();
   for (const cl of closings) {
     const ck = ctKey(cl.contractor);
-    if (!byCt.has(ck)) byCt.set(ck, { name: cl.contractor, count: 0, tot: 0, unpaid: 0 });
+    if (!byCt.has(ck)) byCt.set(ck, { name: cl.contractor, count: 0, tot: 0, unpaid: 0, last: '' });
     const x = byCt.get(ck); x.count++;
     x.tot += netOf(cl);
     if (!cl.paid_at) x.unpaid++;
+    const d = String(cl.closed_at || '').slice(0, 10);
+    if (d > x.last) x.last = d;
   }
-  const cts = Array.from(byCt.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const cts = Array.from(byCt.values()).sort((a, b) => String(b.last).localeCompare(String(a.last)) || a.name.localeCompare(b.name, 'ar'));
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">ك</span> التقارير المنتهية</h2>
       <p class="hint" style="margin:-4px 0 0">كل مقاول اتقفل كشفه بيطلع هنا مع كشوفه: رقم القفل والمدة والمستحق وحالة السداد. دوس على المقاول وبعدين على الكشف عشان تفتحه أو تطبعه أو تصدّره إكسل. الكشوف دي بتتجمع في «التقفيل الشهري» وبتتأرشف مع شهرها.</p>
     </div>
-    ${cts.length ? cts.map(x => `<div class="rep" data-csct="${esc(x.name)}"><div class="seq">${x.count}</div><div class="body"><div class="t">${esc(x.name)} ${x.unpaid ? `<span class="badge">${x.unpaid} غير مدفوع</span>` : '<span class="badge conf">الكل مدفوع ✓</span>'}</div><div class="m">${x.count} كشف مقفول · إجمالي المستحق ${fmt(x.tot)} ج</div></div><span style="color:var(--muted)">‹</span></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير منتهية لسه. أول ما تقفّل كشف مقاول من تاب «التقفيل» هيظهر هنا.</div></div>'}`;
+    ${clChips}
+    ${cts.length ? cts.map(x => `<div class="rep" data-csct="${esc(x.name)}"><div class="seq">${x.count}</div><div class="body"><div class="t">${esc(x.name)} ${x.unpaid ? `<span class="badge">${x.unpaid} غير مدفوع</span>` : '<span class="badge conf">الكل مدفوع ✓</span>'}</div><div class="m">${x.count} كشف مقفول · إجمالي المستحق ${fmt(x.tot)} ج${x.last ? ' · آخر قفل ' + fmtDate(x.last) : ''}</div></div><span style="color:var(--muted)">‹</span></div>`).join('') : `<div class="card"><div class="empty">مفيش كشوف مقفولة في ${esc(clScopeLabel)}. جرّب «كل الشهور».</div></div>`}`;
   $$('[data-csct]').forEach(n => n.onclick = () => { S.closedCt = n.dataset.csct; render(); window.scrollTo(0, 0); });
+  $$('[data-clscope]').forEach(b => b.onclick = () => { S.clScope = b.dataset.clscope; render(); window.scrollTo(0, 0); });
+  if ($('#clMonthPick')) $('#clMonthPick').onchange = (e) => { if (!e.target.value) return; S.clMonth = e.target.value; S.clScope = 'pick'; render(); window.scrollTo(0, 0); };
 }
 
 /* صفحة تقارير مقاول لفترة (من/إلى) مع طباعة وإكسل — بتتستخدم في الأسبوعي وقايمة التقارير */
@@ -3333,7 +3362,7 @@ function renderCtPeriod(cfg) {
   const inR = cfg.pool.filter(r => inRange(r, from, to));
   const shown = inR.filter(r => (r.contractors || []).some(c => normName(ctName(c)) === normName(cfg.name))).sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.seq - b.seq);
   const lbl = periodLabel(from, to);
-  const row2 = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div></div>${statusBadge(r.status)}</div>`;
+  const row2 = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc(r.place || '—')}${r.client ? ' — ' + esc(r.client) : ''}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div></div>${statusBadge(r.status, r)}</div>`;
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button class="btn ghost small" id="ctb">→ رجوع</button>
