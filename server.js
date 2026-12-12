@@ -737,6 +737,7 @@ async function api(req, res, url) {
       if (row.status === 'canceled') return json(res, 409, { error: 'التقرير ملغي بالفعل' });
       if (row.status === 'draft') return json(res, 409, { error: 'التقرير ده لسه مسودة عند الموظف' });
       if (!reason) return json(res, 400, { error: 'لازم تكتب سبب الإلغاء' });
+      if (body.closing) return json(res, 409, { error: 'التقرير ده داخل كشف مقاول مقفول' + (body.closing.no ? ' (' + body.closing.no + ')' : '') + '. افتح القفل من «المنتهية» الأول وبعدها الغيه.' });
       if (closedSet().has(monthOf(body.date))) return json(res, 409, { error: 'شهر التقرير ده اتقفل. اطلب من المسؤول يعيد فتحه الأول.' });
       body.del = { by: ses.username, at: now, reason: 'review', note: reason };
       body.rev = { stage: 'ops', reason, by: ses.username, at: now };
@@ -751,6 +752,7 @@ async function api(req, res, url) {
     if (act === 'ops-edit') {
       if (!(role === 'ops' || isAdmin)) return json(res, 403, { error: 'مش مسموح' });
       if (!rev || rev.stage !== 'ops') return json(res, 409, { error: 'التقرير ده مش مستني مراجعة التشغيل' });
+      if (body.closing) return json(res, 409, { error: 'التقرير ده داخل كشف مقاول مقفول' + (body.closing.no ? ' (' + body.closing.no + ')' : '') + '. افتح القفل الأول وبعدها عدّله.' });
       const patch = (b.patch && typeof b.patch === 'object') ? b.patch : {};
       const keys = ['date', 'shift', 'shiftStart', 'shiftEnd', 'place', 'client', 'cargo', 'equipCount', 'supervisor', 'notes', 'employee', 'contractors', 'signature', 'totals'];
       const applied = keys.filter(k => k in patch);
