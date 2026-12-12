@@ -38,6 +38,9 @@ button{font-family:inherit}
   background:rgba(255,255,255,.12); color:#fff; border:1px solid rgba(255,255,255,.25);
   border-radius:999px; padding:5px 10px; font-size:12px; cursor:pointer;
 }
+#snd{padding:6px;line-height:0;display:inline-flex;align-items:center;justify-content:center;min-width:30px;min-height:26px}
+#snd svg{width:16px;height:16px;display:block}
+#snd.off{opacity:.55}
 .tabs{
   position:sticky; top:64px; z-index:19; display:flex; gap:6px;
   padding:10px 14px; background:rgba(238,242,247,.94); backdrop-filter:blur(8px);
