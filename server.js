@@ -225,11 +225,86 @@ const weekOfCairo = (d) => {
 const monthOf = (d) => String(d || '').slice(0, 7);
 const normDig = (s) => String(s ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const normName = (s) => normDig(s).replace(/\s+/g, '').toLowerCase();
+/* مفتاح مطابقة المعدات: أرقام عربية/هندية، حروف عربية بأشكالها، مسافات ورموز، حالة الحروف */
+const eqKey = (s) => normDig(String(s ?? ''))
+  .replace(/[\u064B-\u0652\u0640\u0670]/g, '')
+  .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+  .replace(/\u0649/g, '\u064A').replace(/\u0626/g, '\u064A')
+  .replace(/\u0624/g, '\u0648').replace(/\u0629/g, '\u0647')
+  .replace(/[^\p{L}\p{N}]+/gu, '')
+  .toLowerCase();
 const nzCode = (c) => { const d = normDig(String(c ?? '').trim()); return d && d !== '0' ? d : ''; };
+const eqRowName = (x) => String((x && (x.type || '')) || '').trim() + (x && String(x.model || '').trim() ? ' – ' + String(x.model).trim() : '');
+/* مسافة الحروف (Damerau-Levenshtein) لغلطات الكتابة البسيطة زي فلوفو/فولفو */
+function levDist(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n; if (!n) return m;
+  const d = [];
+  for (let i = 0; i <= m; i++) { d.push(new Array(n + 1).fill(0)); d[i][0] = i; }
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+    const c = a[i - 1] === b[j - 1] ? 0 : 1;
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[m][n];
+}
+/* مطابقة صف تقرير مع معدة مسجلة للمقاول:
+   كود → مفتاح مطابق → احتواء الاسم → غلطة حرف واحدة (وحيدة) — ولو التشابه مش قاطع بنعلّمها للمراجعة */
+function resolveEquip(cname, row, eqAll) {
+  const pool = (eqAll || []).filter(e => normName(e.contractor) === normName(cname));
+  if (!pool.length) return { none: true };
+  const sameRates = (arr) => arr.every(e => Number(e.work) === Number(arr[0].work) && Number(e.wait) === Number(arr[0].wait));
+  const xc = nzCode(row && row.code);
+  if (xc) {
+    const byCode = pool.filter(e => nzCode(e.code) === xc);
+    if (byCode.length === 1) return { eq: byCode[0], by: 'code' };
+    if (byCode.length > 1) return sameRates(byCode) ? { eq: byCode[0], by: 'code' } : { ambiguous: byCode.map(e => e.name) };
+  }
+  const key = eqKey(eqRowName(row));
+  if (!key) return { none: true };
+  const exact = pool.filter(e => eqKey(e.name) === key || eqKey(eqRowName(e)) === key);
+  if (exact.length) return exact.length === 1 ? { eq: exact[0], by: 'key' } : (sameRates(exact) ? { eq: exact[0], by: 'key' } : { ambiguous: exact.map(e => e.name) });
+  if (key.length >= 3) {
+    const loose = pool.filter(e => { const k = eqKey(e.name); return k && k.length >= 3 && (k.endsWith(key) || key.endsWith(k)); });
+    if (loose.length === 1) return { eq: loose[0], by: 'loose' };
+    if (loose.length > 1) return sameRates(loose) ? { eq: loose[0], by: 'loose' } : { ambiguous: loose.map(e => e.name) };
+  }
+  const near = pool.map(e => ({ e, k: eqKey(e.name) })).filter(x => x.k.length >= 4).map(x => ({ e: x.e, d: levDist(key, x.k) })).filter(x => x.d <= 1);
+  if (near.length) {
+    const best = Math.min(...near.map(x => x.d));
+    const top = near.filter(x => x.d === best).map(x => x.e);
+    if (top.length === 1) return { eq: top[0], by: 'fuzzy', fuzzy: true };
+    if (sameRates(top)) return { eq: top[0], by: 'fuzzy', fuzzy: true };
+    return { ambiguous: top.map(e => e.name) };
+  }
+  return { none: true };
+}
 function snapRates(body) {
+  const eqAll = db.prepare('SELECT id, contractor, name, type, code, work, wait, wait_nd FROM equipment').all();
   for (const c of (body.contractors || [])) for (const x of (c.rows || [])) {
-    delete x.rate;
-    if (x.eqId) { const e = db.prepare('SELECT work, wait, wait_nd FROM equipment WHERE id=?').get(String(x.eqId)); if (e) x.rate = { work: e.work, wait: e.wait, waitND: e.wait_nd }; }
+    delete x.rate; delete x.eqFuzzy; delete x.eqReview; delete x.eqType;
+    let e = x.eqId ? eqAll.find(z => z.id === String(x.eqId)) : null;
+    let by = 'id';
+    if (!e) {
+      /* أي كتابة لنفس المعدة (٦٦g / 66 g / فلوفو ٣٠٠) بتربط بالمعدة المسجلة وسعرها */
+      const r = resolveEquip(c.name, x, eqAll);
+      if (r.eq) { e = r.eq; x.eqId = e.id; by = r.by; if (r.fuzzy) x.eqFuzzy = e.name; }
+      else if (r.ambiguous) x.eqReview = r.ambiguous.slice(0, 4);
+    }
+    if (e) {
+      x.rate = { work: e.work, wait: e.wait, waitND: e.wait_nd };
+      /* التقرير بياخد نوع المعدة واسمها من سجل المعدات (فولفو ٣٠٠ = حفار) */
+      const canonType = String(e.type || '').trim() || String(e.name || '').trim();
+      const canonName = String(e.name || '').trim();
+      if (canonType) x.eqType = canonType;
+      const typed = (String(x.type || '').trim() + (String(x.model || '').trim() ? ' – ' + String(x.model).trim() : '')).trim();
+      const canonShown = (canonType + (canonName && eqKey(canonName) !== eqKey(canonType) ? ' – ' + canonName : '')).trim();
+      if (typed && eqKey(typed) !== eqKey(canonShown)) x.eqTyped = typed;
+      if (canonType) x.type = canonType;
+      x.model = (canonName && eqKey(canonName) !== eqKey(canonType)) ? canonName : '';
+      if (by === 'fuzzy') x.eqFuzzy = e.name;
+    }
   }
 }
 const upLat = (s) => String(s ?? '').replace(/[a-z]/g, ch => ch.toUpperCase());
@@ -258,13 +333,8 @@ function autoRegisterFromReport(body, actor) {
       if (x.eqId && db.prepare('SELECT 1 FROM equipment WHERE id=?').get(String(x.eqId))) continue;
       const nm = t + (String(x.model || '').trim() ? ' – ' + upLat(String(x.model).trim()) : '');
       const code = String(x.code || '').trim();
-      const dup = eqAll.find(e => {
-        if (normName(e.contractor) !== normName(cn)) return false;
-        const ec = nzCode(e.code), xc = nzCode(code);
-        if (ec && xc) return ec === xc;
-        return normName(e.name) === normName(nm);
-      });
-      if (dup) continue;
+      const hit = resolveEquip(cn, { type: t, model: x.model, code }, eqAll);
+      if (hit.eq || hit.ambiguous) continue;
       const id = 'e' + crypto.randomBytes(6).toString('hex');
       db.prepare('INSERT INTO equipment(id, contractor, name, type, code, work, wait, wait_nd, created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, cn, nm, t, code, 0, 0, 0, new Date().toISOString());
       eqAll.push({ id, contractor: cn, name: nm, code });
