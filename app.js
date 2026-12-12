@@ -425,7 +425,7 @@ function paintConn() {
   else { dot.className = 'dot off'; txt.textContent = 'غير متصل'; }
 }
 const isTyping = () => { const el = document.activeElement; return !!el && view.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'); };
-function renderIfList() { updateBadges(); if (S.printing || isTyping()) { S._dirty = true; return; } if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock' || S.tab === 'archived' || S.tab === 'home' || S.tab === 'weekly' || S.tab === 'closedst' || S.tab === 'close' || S.tab === 'dups' || S.tab === 'cts' || S.tab === 'canc' || S.tab === 'ndr')) { const y = window.scrollY; render(); requestAnimationFrame(() => window.scrollTo(0, y)); } }
+function renderIfList() { updateBadges(); if (S.printing || isTyping()) { S._dirty = true; return; } if (S.role && (S.tab === 'list' || S.tab === 'rejected' || S.tab === 'mine' || S.tab === 'stock' || S.tab === 'archived' || S.tab === 'home' || S.tab === 'weekly' || S.tab === 'closedst' || S.tab === 'close' || S.tab === 'dups' || S.tab === 'cts' || S.tab === 'canc' || S.tab === 'revw' || S.tab === 'ndr')) { const y = window.scrollY; render(); requestAnimationFrame(() => window.scrollTo(0, y)); } }
 function renderIfPrices() { if (S.printing || isTyping()) { S._dirty = true; return; } if (S.role && (S.tab === 'prices' || S.tab === 'equip' || S.tab === 'pricing')) { const y = window.scrollY; render(); requestAnimationFrame(() => window.scrollTo(0, y)); } }
 
 /* ================= pricing math ================= */
@@ -995,7 +995,7 @@ function renderForm() {
   wireSg();
   initSig();
   $('#submitBtn').onclick = reviewReport;
-  if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { const was = S.draft.editingStatus, rev = S.draft.reviewEdit; S.draft = newDraft(); S.tab = rev ? 'canc' : (was === 'draft' ? 'mine' : 'rejected'); renderChrome(); render(); };
+  if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { const was = S.draft.editingStatus, rev = S.draft.reviewEdit; S.draft = newDraft(); S.tab = rev ? 'revw' : (was === 'draft' ? 'mine' : 'rejected'); renderChrome(); render(); };
 }
 
 function contractorCard(c, ci) {
@@ -1184,7 +1184,7 @@ async function submitReport(andNext) {
     if (d.reviewEdit) {
       const { seq: _rs, createdBy: _rc, status: _rst, ...patch } = rep;
       await api.review({ action: 'ops-edit', id: d.editingId, patch, reason: d.reviewReason || '' });
-      S.draft = newDraft(); S.tab = 'canc';
+      S.draft = newDraft(); S.tab = 'revw';
       modal(`<h3>اتعدّل التقرير رقم ${fmtSeq(seq)} ✅</h3>
         <p>التقرير رجع معتمد على طول (مفيش اعتماد تاني)، ووصلت للحسابات نسخة بالمراجعة. الحركة متسجلة باسمك في سجل الحركات.</p>
         <div class="acts"><button class="btn small ghost" onclick="__closeModal()">تم</button></div>`);
@@ -3262,76 +3262,88 @@ function confirmReactivate(r) {
   $('#rcYes').onclick = async () => { try { await api.updateReport(r.id, { status: 'submitted' }); closeModal(); toast('التقرير رجع بانتظار الاعتماد'); } catch (e) { closeModal(); toast(e.message || 'مش مسموح'); } };
 }
 
-/* تاب المراجعة: الحسابات تلغي وتوجّه للتشغيل، التشغيل يعدّل أو يرجّع للموظف، والموظف يعدّل فيرجع للاتنين */
+/* تاب «الملغي»: كل تقرير اتلغى أو دخل دورة المراجعة — عرض وسجل، وأزرار المراجعة في تاب «المراجعة» */
+function canceledInReview() {
+  const live = (S.reports || []).filter(r => !isArchived(r));
+  return live.filter(r => r.rev || r.status === 'canceled');
+}
+function revStageOf(r) { return (r.rev && r.rev.stage) ? r.rev.stage : (r.status === 'canceled' ? 'legacy' : 'done'); }
+function revSortNew(a, b) {
+  const k = (r) => String((r.rev && (r.rev.resolvedAt || r.rev.returnedAt || r.rev.at)) || (r.del && r.del.at) || r.date || '');
+  return k(b).localeCompare(k(a)) || b.seq - a.seq;
+}
+function revBadge(r) {
+  const st = revStageOf(r);
+  if (st === 'ops') return '<span class="badge" style="background:#fff7e6;color:#92400e">مستني مراجعة التشغيل</span>';
+  if (st === 'employee') return '<span class="badge" style="background:#eef2ff;color:#3730a3">رجع للموظف</span>';
+  if (st === 'done') return r.rev && r.rev.resolved === 'ops_edit'
+    ? '<span class="badge conf">التشغيل عدّله ✓</span>'
+    : '<span class="badge conf">الموظف عدّله ✓</span>';
+  return '<span class="badge canc">ملغي</span>';
+}
+function revHead(r, money) {
+  const cts = (r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول';
+  const t = totalsOf(r);
+  const eqN = (r.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
+  return `<div class="t">${esc(cts)} ${revBadge(r)}</div>
+    <div class="m">#${fmtSeq(r.seq)} · ${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.employee?.name || '')} · ${eqN} معدة${money ? ` · <b>${fmt(t.money)} ج</b>` : ''}</div>`;
+}
+function revWhy(r) {
+  const st = revStageOf(r), dt = (x) => x ? fmtDate(String(x).slice(0, 10)) : '';
+  if (st === 'ops') return `<div class="m" style="color:#92400e"><b>سبب الإلغاء من الحسابات:</b> ${esc((r.rev && r.rev.reason) || (r.del && r.del.note) || '—')}${r.rev && r.rev.by ? ` · ${esc(r.rev.by)}${r.rev.at ? ' · ' + dt(r.rev.at) : ''}` : ''}</div>`;
+  if (st === 'employee') return `<div class="m" style="color:#3730a3"><b>محتاجين من الموظف:</b> ${esc(r.rejectReason || '—')}${r.rev && r.rev.returnedBy ? ` · ${esc(r.rev.returnedBy)}${r.rev.returnedAt ? ' · ' + dt(r.rev.returnedAt) : ''}` : ''}</div>`;
+  if (st === 'done') return `<div class="m" style="color:#166534"><b>خلصت المراجعة:</b> ${r.rev && r.rev.resolved === 'ops_edit' ? 'التشغيل عدّل التقرير' : 'الموظف عدّل التقرير'} · ${esc((r.rev && r.rev.resolvedBy) || '—')}${r.rev && r.rev.resolvedAt ? ' · ' + dt(r.rev.resolvedAt) : ''} · <span style="color:#475569">نسخة وصلت للحسابات والتشغيل</span></div>
+    ${r.rev && r.rev.reason ? `<div class="m">سبب الإلغاء الأصلي: ${esc(r.rev.reason)}</div>` : ''}`;
+  const d = r.del || {};
+  return `<div class="m">${d.by || d.at ? `اتلغى${d.by ? ' بواسطة ' + esc(d.by) : ''}${d.at ? ' يوم ' + dt(d.at) : ''}${d.reason === 'duplicate' ? ' (تقرير مكرر)' : ''}` : 'مين لغاه: غير مسجل'}</div>`;
+}
 function renderCanceled() {
   const money = seesMoney();
-  const canOps = api.mode === 'server' && (S.role === 'ops' || (S.role === 'admin' && adminSession()));
   const canRe = api.mode === 'server' && (S.role === 'accounting' || S.role === 'ops' || (S.role === 'admin' && adminSession()));
-  const live = (S.reports || []).filter(r => !isArchived(r));
-  const stageOf = (r) => (r.rev && r.rev.stage) ? r.rev.stage : (r.status === 'canceled' ? 'legacy' : 'done');
-  const inRev = live.filter(r => r.rev || r.status === 'canceled');
-  const byNew = (a, b) => String((b.rev && (b.rev.resolvedAt || b.rev.returnedAt || b.rev.at)) || (b.del && b.del.at) || b.date || '')
-    .localeCompare(String((a.rev && (a.rev.resolvedAt || a.rev.returnedAt || a.rev.at)) || (a.del && a.del.at) || a.date || '')) || b.seq - a.seq;
-  const queue = inRev.filter(r => stageOf(r) === 'ops').sort(byNew);
-  const withEmp = inRev.filter(r => stageOf(r) === 'employee').sort(byNew);
-  const done = inRev.filter(r => stageOf(r) === 'done').sort(byNew);
-  const legacy = inRev.filter(r => stageOf(r) === 'legacy').sort(byNew);
-  const dt = (x) => x ? fmtDate(String(x).slice(0, 10)) : '';
-  const stBadge = (r) => {
-    const st = stageOf(r);
-    if (st === 'ops') return '<span class="badge" style="background:#fff7e6;color:#92400e">مستني مراجعة التشغيل</span>';
-    if (st === 'employee') return '<span class="badge" style="background:#eef2ff;color:#3730a3">رجع للموظف</span>';
-    if (st === 'done') return r.rev && r.rev.resolved === 'ops_edit'
-      ? '<span class="badge conf">التشغيل عدّله ✓</span>'
-      : '<span class="badge conf">الموظف عدّله ✓</span>';
-    return '<span class="badge canc">ملغي</span>';
-  };
-  const head = (r) => {
-    const cts = (r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول';
-    const t = totalsOf(r);
-    const eqN = (r.contractors || []).reduce((a, c) => a + (c.rows || []).length, 0);
-    return `<div class="t">${esc(cts)} ${stBadge(r)}</div>
-      <div class="m">#${fmtSeq(r.seq)} · ${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.employee?.name || '')} · ${eqN} معدة${money ? ` · <b>${fmt(t.money)} ج</b>` : ''}</div>`;
-  };
-  const whyLine = (r) => {
-    const st = stageOf(r);
-    if (st === 'ops') return `<div class="m" style="color:#92400e"><b>سبب الإلغاء من الحسابات:</b> ${esc((r.rev && r.rev.reason) || (r.del && r.del.note) || '—')}${r.rev && r.rev.by ? ` · ${esc(r.rev.by)}${r.rev.at ? ' · ' + dt(r.rev.at) : ''}` : ''}</div>`;
-    if (st === 'employee') return `<div class="m" style="color:#3730a3"><b>محتاجين من الموظف:</b> ${esc(r.rejectReason || '—')}${r.rev && r.rev.returnedBy ? ` · ${esc(r.rev.returnedBy)}${r.rev.returnedAt ? ' · ' + dt(r.rev.returnedAt) : ''}` : ''}</div>`;
-    if (st === 'done') {
-      const by = (r.rev && r.rev.resolvedBy) || '—';
-      return `<div class="m" style="color:#166534"><b>خلصت المراجعة:</b> ${r.rev && r.rev.resolved === 'ops_edit' ? 'التشغيل عدّل التقرير' : 'الموظف عدّل التقرير'} · ${esc(by)}${r.rev && r.rev.resolvedAt ? ' · ' + dt(r.rev.resolvedAt) : ''} · <span style="color:#475569">نسخة وصلت للحسابات والتشغيل</span></div>
-        ${r.rev && r.rev.reason ? `<div class="m">سبب الإلغاء الأصلي: ${esc(r.rev.reason)}</div>` : ''}`;
-    }
-    const d = r.del || {};
-    return `<div class="m">${d.by || d.at ? `اتلغى${d.by ? ' بواسطة ' + esc(d.by) : ''}${d.at ? ' يوم ' + dt(d.at) : ''}${d.reason === 'duplicate' ? ' (تقرير مكرر)' : ''}` : 'مين لغاه: غير مسجل'}</div>`;
-  };
+  const list = canceledInReview().slice().sort(revSortNew);
+  const cnt = (st) => list.filter(r => revStageOf(r) === st).length;
+  view.innerHTML = `
+    <div class="card"><h2>التقارير الملغية <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
+      <p class="hint" style="margin:-4px 0 0">كل تقرير اتلغى بيظهر هنا مع السبب ومين لغاه وإمتى، وحالته في المراجعة. الإجراءات (تعديل / إرجاع للموظف) في تاب «المراجعة» عند إدارة التشغيل. «إعادة تفعيل» بترجّع التقرير بانتظار الاعتماد.</p></div>
+    <div class="card" style="padding:10px;display:flex;gap:6px;flex-wrap:wrap">
+      <span class="pill" style="background:#fff7e6;color:#92400e">مستني التشغيل: ${cnt('ops')}</span>
+      <span class="pill" style="background:#eef2ff;color:#3730a3">مع الموظف: ${cnt('employee')}</span>
+      <span class="pill" style="background:#ecfdf5;color:#166534">خلصت: ${cnt('done')}</span>
+      <span class="pill" style="background:#f1f5f9;color:#475569">قديمة: ${cnt('legacy')}</span>
+    </div>
+    ${list.length ? list.map(r => `<div class="rep" data-rep="${r.id}" style="cursor:pointer">
+        <div class="seq">#${fmtSeq(r.seq)}</div>
+        <div class="body">${revHead(r, money)}${revWhy(r)}</div>
+        ${canRe ? `<button class="btn small gold" data-react="${r.id}" style="flex:none">إعادة تفعيل</button>` : ''}
+      </div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير ملغية. 👌</div></div>'}`;
+  $$('[data-rep]').forEach(n => n.onclick = (e) => { if (e.target.closest('button')) return; openReport(n.dataset.rep); });
+  $$('[data-react]').forEach(n => n.onclick = () => { const r = (S.reports || []).find(x => x.id === n.dataset.react); if (r) confirmReactivate(r); });
+}
+
+/* تاب «المراجعة»: طابور التشغيل + اللي مع الموظف + اللي خلص */
+function renderReview() {
+  const money = seesMoney();
+  const canOps = api.mode === 'server' && (S.role === 'ops' || (S.role === 'admin' && adminSession()));
+  const all = canceledInReview().sort(revSortNew);
+  const queue = all.filter(r => revStageOf(r) === 'ops');
+  const withEmp = all.filter(r => revStageOf(r) === 'employee');
+  const done = all.filter(r => revStageOf(r) === 'done');
   const row = (r, actions) => `<div class="rep" data-rep="${r.id}" style="cursor:pointer">
       <div class="seq">#${fmtSeq(r.seq)}</div>
-      <div class="body">${head(r)}${whyLine(r)}</div>
+      <div class="body">${revHead(r, money)}${revWhy(r)}</div>
       ${actions || ''}
     </div>`;
   const opsBtns = (r) => canOps ? `<div style="display:flex;flex-direction:column;gap:4px;flex:none">
       <button class="btn small gold" data-revedit="${r.id}">أعدّل التقرير</button>
       <button class="btn small ghost" data-revreturn="${r.id}">أرجّعه للموظف</button>
     </div>` : '';
-  const reBtn = (r) => canRe ? `<button class="btn small gold" data-react="${r.id}" style="flex:none">إعادة تفعيل</button>` : '';
-
   view.innerHTML = `
-    <div class="card"><h2>التقارير الملغية والمراجعة</h2>
-      <p class="hint" style="margin:-4px 0 0">الحسابات تلغي التقرير وتكتب السبب فيوصل هنا لإدارة التشغيل. التشغيل يا تعدّله بنفسه، يا ترجّعه للموظف بسبب. أول ما الموظف يعدّل، التقرير يرجع معتمد على طول وتوصل نسخة للحسابات والتشغيل من غير اعتماد تاني. كل حركة متسجلة باسم صاحبها ووقتها في سجل الحركات.</p></div>
-    <div class="card" style="padding:10px;display:flex;gap:6px;flex-wrap:wrap">
-      <span class="pill" style="background:#fff7e6;color:#92400e">مستني التشغيل: ${queue.length}</span>
-      <span class="pill" style="background:#eef2ff;color:#3730a3">مع الموظف: ${withEmp.length}</span>
-      <span class="pill" style="background:#ecfdf5;color:#166534">خلصت: ${done.length}</span>
-    </div>
-    ${queue.length ? `<div class="card" style="padding:10px"><b>مستنية مراجعة التشغيل</b><div class="hint" style="margin:2px 0 0">${canOps ? 'اختار: تعدّل التقرير بنفسك، أو ترجّعه للموظف بسبب.' : 'مستنية إدارة التشغيل تراجعها.'}</div></div>${queue.map(r => row(r, opsBtns(r))).join('')}` : ''}
+    <div class="card"><h2>المراجعة <span class="pill" style="margin-inline-start:6px">${queue.length}</span></h2>
+      <p class="hint" style="margin:-4px 0 0">التقارير اللي الحسابات لغتها ومستنية التشغيل: تعدّلها بنفسك، أو ترجّعها للموظف بسبب. أول ما الموظف يعدّل، التقرير يرجع معتمد على طول وتوصل نسخة للحسابات والتشغيل من غير اعتماد تاني. كل حركة متسجلة باسم صاحبها ووقتها.</p></div>
+    ${queue.length ? queue.map(r => row(r, opsBtns(r))).join('') : `<div class="card"><div class="empty">مفيش تقارير مستنية مراجعتك. 👌</div></div>`}
     ${withEmp.length ? `<div class="card" style="padding:10px"><b>راجعة للموظف</b><div class="hint" style="margin:2px 0 0">الموظف بيشوفها في «المرفوضة» ويعدّلها، وأول ما يبعتها ترجع معتمدة على طول.</div></div>${withEmp.map(r => row(r)).join('')}` : ''}
-    ${done.length ? `<div class="card" style="padding:10px"><b>خلصت مراجعتها</b><div class="hint" style="margin:2px 0 0">اتعدّلت ورجعت معتمدة. سجل كامل لكل خطوة تحت في «سجل الحركات».</div></div>${done.slice(0, 40).map(r => row(r)).join('')}` : ''}
-    ${legacy.length ? `<div class="card" style="padding:10px"><b>ملغية من غير مراجعة</b><div class="hint" style="margin:2px 0 0">تقارير اتلغت قبل تشغيل دورة المراجعة. «إعادة تفعيل» بترجّعها بانتظار الاعتماد.</div></div>${legacy.map(r => row(r, reBtn(r))).join('')}` : ''}
-    ${!inRev.length ? '<div class="card"><div class="empty">مفيش تقارير ملغية ولا في المراجعة. 👌</div></div>' : ''}`;
-
+    ${done.length ? `<div class="card" style="padding:10px"><b>خلصت مراجعتها</b><div class="hint" style="margin:2px 0 0">اتعدّلت ورجعت معتمدة، ووصلت نسخة للحسابات والتشغيل.</div></div>${done.slice(0, 40).map(r => row(r)).join('')}` : ''}`;
   $$('[data-rep]').forEach(n => n.onclick = (e) => { if (e.target.closest('button')) return; openReport(n.dataset.rep); });
-  $$('[data-react]').forEach(n => n.onclick = () => { const r = (S.reports || []).find(x => x.id === n.dataset.react); if (r) confirmReactivate(r); });
   $$('[data-revedit]').forEach(n => n.onclick = () => startReviewEdit(n.dataset.revedit));
   $$('[data-revreturn]').forEach(n => n.onclick = () => {
     const r = (S.reports || []).find(x => x.id === n.dataset.revreturn);
@@ -3810,6 +3822,7 @@ function render() {
   else if (S.tab === 'dups') { S.tab = 'list'; S.listTab = 'dups'; if (S.role === 'accounting' || S.role === 'ops' || S.role === 'admin') renderList(); else renderHome(); }
   else if (S.tab === 'closedst') { if (S.role === 'accounting' || S.role === 'admin') renderClosedStatements(); else renderForm(); }
   else if (S.tab === 'canc') { if (S.role === 'accounting' || S.role === 'ops' || S.role === 'admin') renderCanceled(); else renderHome(); }
+  else if (S.tab === 'revw') { if (S.role === 'accounting' || S.role === 'ops' || S.role === 'admin') renderReview(); else renderHome(); }
   else if (S.tab === 'ndr') { if (S.role === 'accounting' || S.role === 'admin') renderNDReports(); else renderHome(); }
   else if (S.tab === 'close') { if (S.role === 'accounting' || S.role === 'admin') renderClose(); else renderForm(); }
   else if (S.tab === 'archived') { if (S.role === 'accounting' || S.role === 'admin') renderArchived(); else renderForm(); }
