@@ -167,6 +167,41 @@ const listsFp = () => dataVer + '|' + db.prepare("SELECT (SELECT count(*) || ':'
 const repCache = new Map();
 const pushEvent = (type) => { dataVer++; autoBackup(); for (const c of clients) c.write(`data: ${type}\n\n`); };
 
+/* ---------- تقفيل الورديات الأوتوماتيك ٨:٣٠ الصبح ----------
+   أي تقرير لسه «مسودة» عند الموظف بعد ما ورديته تخلص بيتقفل ويتحول للتشغيل لوحده،
+   مرة واحدة بس في اليوم الساعة ٨:٣٠ بتوقيت القاهرة. التقارير اللي الموظف قفلها يدوي
+   حالتها بتبقى submitted فالدالة دي مش بتلمسها.
+   AUTOCLOSE_NOW متغير للاختبار بس (مثال 2026-12-13T08:31) — في التشغيل الحقيقي بيتجاهل. */
+const AUTO_CLOSE_AT = '08:30';
+function cairoNow() {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const p = {}; for (const x of f.formatToParts(new Date())) p[x.type] = x.value;
+  return { date: `${p.year}-${p.month}-${p.day}`, hhmm: `${p.hour}:${p.minute}` };
+}
+function autoCloseShifts() {
+  const test = String(process.env.AUTOCLOSE_NOW || '').trim();
+  const now = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(test) ? { date: test.slice(0, 10), hhmm: test.slice(11, 16) } : cairoNow();
+  if (now.hhmm < AUTO_CLOSE_AT) return { ok: true, skipped: 'before', now: now.hhmm };
+  const last = db.prepare("SELECT v FROM meta WHERE k='autoclose_last'").get()?.v || '';
+  if (last === now.date) return { ok: true, skipped: 'already', date: now.date };
+  const rows = db.prepare("SELECT * FROM reports WHERE status='draft'").all();
+  const at = new Date().toISOString();
+  let n = 0;
+  for (const row of rows) {
+    let body; try { body = JSON.parse(row.body); } catch (e) { continue; }
+    const d = String(body.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d >= now.date) continue; /* الوردية لسه ما خلصتش */
+    body.shiftClosedAt = at; body.autoClosed = true; body.autoClosedAt = at;
+    db.prepare("UPDATE reports SET status='submitted', body=?, updated_at=? WHERE id=?").run(JSON.stringify(body), at, row.id);
+    audit('system', 'shift.autoclose', `${row.id} ${d}`); n++;
+  }
+  db.prepare("INSERT INTO meta(k,v) VALUES('autoclose_last',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(now.date);
+  if (n) pushEvent('reports');
+  return { ok: true, date: now.date, closed: n };
+}
+let _acLast = 0;
+const maybeAutoClose = () => { const t = Date.now(); if (t - _acLast < 60000) return; _acLast = t; try { autoCloseShifts(); } catch (e) { console.error('autoclose', e.message); } };
+
 const closedSet = () => new Set(db.prepare('SELECT month FROM closed_months').all().map(x => x.month));
 const closedWeeksList = () => db.prepare('SELECT * FROM closed_weeks ORDER BY start DESC').all();
 const reopenedWeeksList = () => db.prepare('SELECT * FROM reopened_weeks').all();
@@ -278,6 +313,9 @@ async function api(req, res, url) {
   const m = req.method, p = url.pathname;
   if (p === '/api/version') { try { const h = crypto.createHash('sha1'); for (const n of ['index.html', 'app.js', 'styles.css']) { const f = path.join(PUBLIC, n); const st = fs.statSync(f); const k = n + st.mtimeMs + st.size; if (!verCache[n] || verCache[n].k !== k) verCache[n] = { k, h: crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex') }; h.update(verCache[n].h); } res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ v: h.digest('hex').slice(0, 12) })); } catch (e) { return json(res, 200, { v: '' }); } }
   if (p === '/api/health') return json(res, 200, { ok: true, time: new Date().toISOString() });
+  /* تقفيل الورديات الأوتوماتيك: بيتنادى من GitHub Action كل يوم ٨:٣٠ القاهرة، ومن أي طلب API كتحقق إضافي */
+  if (p === '/api/autoclose') return json(res, 200, autoCloseShifts());
+  maybeAutoClose();
 
   if (p === '/api/login' && m === 'POST') {
     const b = await readBody(req);
@@ -996,3 +1034,6 @@ function scheduleSave() { if (!PG_URL || saveTimer) return; saveTimer = setTimeo
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { if (saveTimer) clearTimeout(saveTimer); try { await saveSnap(); } catch (e) { /* ignore */ } process.exit(0); });
 server.listen(PORT, () => console.log('جاهز على المنفذ', PORT));
 setInterval(() => { for (const c of clients) c.write(': ping\n\n'); db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now()); }, 25000).unref();
+/* تقفيل الورديات الأوتوماتيك: فحص عند التشغيل وكل ٥ دقايق، والفحص الحقيقي محمي بـmeta autoclose_last عشان ميتكررش في نفس اليوم */
+setTimeout(() => { try { autoCloseShifts(); } catch (e) { console.error('autoclose', e.message); } }, 5000).unref?.();
+setInterval(() => { try { autoCloseShifts(); } catch (e) { console.error('autoclose', e.message); } }, 5 * 60 * 1000).unref();
