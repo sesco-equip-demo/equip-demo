@@ -3311,10 +3311,10 @@ function renderCanceled() {
       <span class="pill" style="background:#ecfdf5;color:#166534">خلصت: ${cnt('done')}</span>
       <span class="pill" style="background:#f1f5f9;color:#475569">قديمة: ${cnt('legacy')}</span>
     </div>
-    ${list.length ? list.map(r => `<div class="rep" data-rep="${r.id}" style="cursor:pointer">
+    ${list.length ? list.map(r => `<div class="rep revrow" data-rep="${r.id}" style="cursor:pointer">
         <div class="seq">#${fmtSeq(r.seq)}</div>
         <div class="body">${revHead(r, money)}${revWhy(r)}</div>
-        ${canRe ? `<button class="btn small gold" data-react="${r.id}" style="flex:none">إعادة تفعيل</button>` : ''}
+        ${canRe ? `<div class="rev-acts"><button class="btn small gold" data-react="${r.id}">إعادة تفعيل</button></div>` : ''}
       </div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير ملغية. 👌</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = (e) => { if (e.target.closest('button')) return; openReport(n.dataset.rep); });
   $$('[data-react]').forEach(n => n.onclick = () => { const r = (S.reports || []).find(x => x.id === n.dataset.react); if (r) confirmReactivate(r); });
@@ -3328,12 +3328,12 @@ function renderReview() {
   const queue = all.filter(r => revStageOf(r) === 'ops');
   const withEmp = all.filter(r => revStageOf(r) === 'employee');
   const done = all.filter(r => revStageOf(r) === 'done');
-  const row = (r, actions) => `<div class="rep" data-rep="${r.id}" style="cursor:pointer">
+  const row = (r, actions) => `<div class="rep revrow" data-rep="${r.id}" style="cursor:pointer">
       <div class="seq">#${fmtSeq(r.seq)}</div>
       <div class="body">${revHead(r, money)}${revWhy(r)}</div>
       ${actions || ''}
     </div>`;
-  const opsBtns = (r) => canOps ? `<div style="display:flex;flex-direction:column;gap:4px;flex:none">
+  const opsBtns = (r) => canOps ? `<div class="rev-acts">
       <button class="btn small gold" data-revedit="${r.id}">أعدّل التقرير</button>
       <button class="btn small ghost" data-revreturn="${r.id}">أرجّعه للموظف</button>
     </div>` : '';
