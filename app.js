@@ -1316,31 +1316,77 @@ function renderList() {
   const seqQ = String(S.seqQ || '').replace(/[٠-٩]/g, ch => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch))).replace(/\s/g, '').toUpperCase();
   if (S.role === 'employee') list = list.filter(r => r.status !== 'rejected');
   if (S.role === 'ops') list = list.filter(r => !r.dayClosed && (r.status === 'submitted' || r.status === 'rejected'));
-  if (S.role === 'ops' || S.role === 'admin' || S.role === 'accounting') list = list.slice().sort((x, y) => (STATUS_ORDER[x.status] ?? 9) - (STATUS_ORDER[y.status] ?? 9) || y.seq - x.seq);
-  const pend = list.filter(r => r.status === 'submitted').length;
+
+  /* ---------- الفترة الزمنية: الافتراضي وردية النهاردة، وتقدر تختار يوم أو شهر أو أي فترة ---------- */
+  const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const dt = new Date(y, m - 1, d); dt.setDate(dt.getDate() + n); return isoD(dt); };
+  const shiftToday = shiftDayISO();
+  if (!S.listScope) S.listScope = 'today';
+  let from = '', to = '', scopeLabel = '';
+  if (S.listScope === 'today') { from = to = shiftToday; scopeLabel = 'وردية النهاردة'; }
+  else if (S.listScope === 'yesterday') { from = to = addDays(shiftToday, -1); scopeLabel = 'وردية امبارح'; }
+  else if (S.listScope === 'week') { from = addDays(shiftToday, -6); to = shiftToday; scopeLabel = 'آخر ٧ أيام'; }
+  else if (S.listScope === 'month') { const m = shiftToday.slice(0, 7); from = m + '-01'; to = monthEnd(m); scopeLabel = monthLabel(m); }
+  else if (S.listScope === 'day') { const d = S.listDay || shiftToday; from = to = d; scopeLabel = fmtDate(d); }
+  else if (S.listScope === 'pickmonth') { const m = S.listMonth || shiftToday.slice(0, 7); from = m + '-01'; to = monthEnd(m); scopeLabel = monthLabel(m); }
+  else { scopeLabel = 'كل الفترات'; }
+  const periodList = from ? list.filter(r => { const d = String(r.date || ''); return d && d >= from && d <= to; }) : list.slice();
+
+  /* الترتيب: الأحدث الأول (تاريخ الوردية ثم رقم التقرير) — مش بالحالة عشان ما يبقاش عشوائي */
+  const sorted = periodList.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.seq || 0) - (a.seq || 0));
+  const pend = sorted.filter(r => r.status === 'submitted').length;
   const placeOf = (r) => String(r.place || '').trim() || 'بدون مكان';
   const placeCounts = {};
-  list.forEach(r => { const k = placeOf(r); placeCounts[k] = (placeCounts[k] || 0) + 1; });
+  sorted.forEach(r => { const k = placeOf(r); placeCounts[k] = (placeCounts[k] || 0) + 1; });
   const places = Object.keys(placeCounts).sort((a, b) => placeCounts[b] - placeCounts[a] || a.localeCompare(b, 'ar'));
   if (S.placeFilter && !placeCounts[S.placeFilter]) S.placeFilter = '';
-  const allList = list;
-  if (seqQ) list = list.filter(r => /^\d{1,7}$/.test(seqQ) ? String(r.seq).includes(seqQ.replace(/^0+/, '') || '#') : fmtSeq(r.seq).includes(seqQ));
-  if (S.placeFilter) list = list.filter(r => placeOf(r) === S.placeFilter);
+  let allList = sorted;
+  if (seqQ) allList = allList.filter(r => /^\d{1,7}$/.test(seqQ) ? String(r.seq).includes(seqQ.replace(/^0+/, '') || '#') : fmtSeq(r.seq).includes(seqQ));
+  if (S.placeFilter) allList = allList.filter(r => placeOf(r) === S.placeFilter);
+  const shown = allList;
+
+  const scopeChips = [['today', 'النهاردة'], ['yesterday', 'امبارح'], ['week', 'آخر ٧ أيام'], ['month', 'الشهر ده'], ['all', 'كل الفترات']]
+    .map(([k, t]) => `<button class="btn small ${S.listScope === k ? 'gold' : 'ghost'}" data-scope="${k}">${t}</button>`).join('');
+  const filtersCard = `
+    <div class="card" style="padding:10px">
+      <div class="hint" style="margin:0 0 6px">الفترة: <b>${esc(scopeLabel)}</b>${from && from !== to ? ` · من ${fmtDate(from)} لـ ${fmtDate(to)}` : ''}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${scopeChips}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="field" style="margin:0;flex:1;min-width:130px"><label>يوم معيّن</label><input type="date" id="listDay" value="${esc(S.listDay || '')}"></div>
+        <div class="field" style="margin:0;flex:1;min-width:130px"><label>شهر معيّن</label><input type="month" id="listMonth" value="${esc(S.listMonth || '')}"></div>
+      </div>
+    </div>`;
+  const searchCard = S.role !== 'employee' ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>بحث برقم التسلسل</label><input id="seqQ" inputmode="numeric" value="${esc(S.seqQ || '')}" placeholder="اكتب رقم التقرير، مثال: 10"></div>
+      <div class="hint" style="margin:8px 0 0">${gaps.length ? `أرقام ناقصة بين ${fmtSeq(1)} و${fmtSeq(maxSeq)}: <b style="color:#b42318">${gaps.map(fmtSeq).join('، ')}</b> (ممكن تكون مسودة لسه ما اتبعتتش)` : `مفيش أرقام ناقصة (من ${fmtSeq(1)} لـ ${fmtSeq(maxSeq)})`}</div></div>` : '';
   const chips = places.length || S.placeFilter ? `
     <div class="card" style="padding:10px"><div class="hint" style="margin:0 0 6px">فلتر حسب المكان</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">
-        <button class="btn small ${S.placeFilter ? 'ghost' : 'gold'}" data-place="">الكل (${allList.length})</button>
+        <button class="btn small ${S.placeFilter ? 'ghost' : 'gold'}" data-place="">الكل (${sorted.length})</button>
         ${places.map(pl => `<button class="btn small ${S.placeFilter === pl ? 'gold' : 'ghost'}" data-place="${esc(pl)}">${esc(pl)} (${placeCounts[pl]})</button>`).join('')}
       </div></div>` : '';
   const dupN = canDup ? findDupGroups((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled')).length : 0;
   const tabBar = canDup ? `<div class="card" style="padding:8px;display:flex;gap:6px">
     <button class="btn small gold" style="flex:1">التقارير</button>
     <button class="btn small ghost" id="ltDup" style="flex:1">التقارير المكررة ${dupN ? `<span class="pill">${dupN}</span>` : ''}</button></div>` : '';
+
+  /* تجميع بالقائمة حسب يوم الوردية — كل يوم في بلوك لوحده والجديد فوق */
+  const byDate = new Map();
+  for (const r of shown) { const k = String(r.date || '') || '—'; if (!byDate.has(k)) byDate.set(k, []); byDate.get(k).push(r); }
+  const dateKeys = [...byDate.keys()].sort((a, b) => b.localeCompare(a));
+  const resub = shown.filter(r => r.resubmitted && r.status === 'submitted');
+  const groupsHTML = dateKeys.map(k => {
+    const reps = byDate.get(k).slice().sort((a, b) => (b.seq || 0) - (a.seq || 0));
+    const dayN = reps.filter(r => r.shift !== 'night').length, nightN = reps.length - dayN;
+    return `<div class="card" style="padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:2">
+        <b>${k === '—' ? 'بدون تاريخ' : fmtDate(k)}</b>
+        <span class="hint" style="margin:0">${reps.length} تقرير${dayN ? ` · نهاري ${dayN}` : ''}${nightN ? ` · ليلي ${nightN}` : ''}</span>
+      </div>${reps.map(r => reportCard(r)).join('')}`;
+  }).join('');
+
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-      <div><h2 style="margin:0">التقارير <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
+      <div><h2 style="margin:0">التقارير <span class="pill" style="margin-inline-start:6px">${shown.length}</span></h2>
       <p class="hint" style="margin:2px 0 0">${S.role === 'ops' ? `بانتظار اعتمادك: <b style="color:#b8860b">${pend}</b> · بتتحدث لحظيًا` : 'بتتحدث لحظيًا على كل الأجهزة'}</p></div>
-      <div style="display:flex;gap:6px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
         ${(S.role === 'ops' || S.role === 'admin') ? '<button class="btn small" id="apAll">اعتماد جميع التقارير</button>' : ''}
         ${seesMoney() ? '<button class="btn small" id="lsXlsAll">إكسل كل المقاولين</button>' : ''}
         <button class="btn ghost small" id="exportBtn">تصدير</button>
@@ -1348,21 +1394,25 @@ function renderList() {
       </div>
     </div>
     ${tabBar}
-    ${S.role !== 'employee' ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>بحث برقم التسلسل</label><input id="seqQ" inputmode="numeric" value="${esc(S.seqQ || '')}" placeholder="اكتب رقم التقرير، مثال: 10"></div>
-      <div class="hint" style="margin:8px 0 0">${gaps.length ? `أرقام ناقصة بين ${fmtSeq(1)} و${fmtSeq(maxSeq)}: <b style="color:#b42318">${gaps.map(fmtSeq).join('، ')}</b> (ممكن تكون مسودة لسه ما اتبعتتش)` : `مفيش أرقام ناقصة (من ${fmtSeq(1)} لـ ${fmtSeq(maxSeq)})`}</div></div>` : ''}
+    ${filtersCard}
+    ${searchCard}
     ${chips}
     ${seesMoney() && ctNamesAll().length ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>كشف مقاول</label><select id="lsCtSel"><option value="">اختر مقاول عشان تشوف تقاريره وتطبع أو تصدّر كشفه لأي فترة…</option>${ctNamesAll().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div></div>` : ''}
-    ${list.length ? ((S.role === 'ops' || S.role === 'admin') && list.some(r => r.resubmitted && r.status === 'submitted') ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${list.filter(r => r.resubmitted && r.status === 'submitted').length}</span><div class="hint" style="margin:2px 0 0">تقارير اترفضت وعدّلها الموظف وبعتها تاني.</div></div>${list.filter(r => r.resubmitted && r.status === 'submitted').map(r => reportCard(r)).join('')}<div class="card" style="padding:10px"><b>باقي التقارير</b></div>${list.filter(r => !(r.resubmitted && r.status === 'submitted')).map(r => reportCard(r)).join('') || '<div class="card"><div class="empty">مفيش غيرها.</div></div>'}` : list.map(r => reportCard(r)).join('')) : `<div class="card"><div class="empty">مفيش تقارير لسه.<br>أول تقرير يتسلم هيظهر هنا على طول.</div></div>`}
+    ${resub.length ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${resub.length}</span><div class="hint" style="margin:2px 0 0">تقارير اترفضت وعدّلها الموظف وبعتها تاني — موجودة تحت في يومها.</div></div>` : ''}
+    ${shown.length ? groupsHTML : `<div class="card"><div class="empty">مفيش تقارير في الفترة دي.<br>جرّب «كل الفترات» أو اختار يوم أو شهر تاني.</div></div>`}
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
   if ($('#ltDup')) $('#ltDup').onclick = () => { S.listTab = 'dups'; S.dupCt = ''; renderList(); window.scrollTo(0, 0); };
+  $$('[data-scope]').forEach(b => b.onclick = () => { S.listScope = b.dataset.scope; renderList(); window.scrollTo(0, 0); });
+  if ($('#listDay')) $('#listDay').onchange = (e) => { if (!e.target.value) return; S.listDay = e.target.value; S.listScope = 'day'; renderList(); window.scrollTo(0, 0); };
+  if ($('#listMonth')) $('#listMonth').onchange = (e) => { if (!e.target.value) return; S.listMonth = e.target.value; S.listScope = 'pickmonth'; renderList(); window.scrollTo(0, 0); };
   $$('[data-place]').forEach(b => b.onclick = () => { S.placeFilter = b.dataset.place; renderList(); });
   if ($('#seqQ')) $('#seqQ').oninput = (e) => { S.seqQ = e.target.value; const pos = e.target.selectionStart; renderList(); const el = $('#seqQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
-  if ($('#lsXlsAll')) $('#lsXlsAll').onclick = () => { const pool = list.filter(r => r.status !== 'canceled' && r.status !== 'rejected'); if (!pool.length) return toast('مفيش تقارير'); exportContractorsXlsx(pool, 'التقارير النشطة', 'contractors-active.xlsx'); toast('نزل إكسل كل المقاولين'); };
+  if ($('#lsXlsAll')) $('#lsXlsAll').onclick = () => { const pool = shown.filter(r => r.status !== 'canceled' && r.status !== 'rejected'); if (!pool.length) return toast('مفيش تقارير'); exportContractorsXlsx(pool, 'التقارير النشطة', 'contractors-active.xlsx'); toast('نزل إكسل كل المقاولين'); };
   if ($('#lsCtSel')) $('#lsCtSel').onchange = (e) => { if (e.target.value) { S.lsCt = e.target.value; render(); window.scrollTo(0, 0); } };
   if ($('#apAll')) $('#apAll').onclick = approveAllFlow;
   $('#refresh').onclick = () => { api.mode === 'local' ? api._emitLocal() : renderList(); toast('اتحدث'); };
-  $('#exportBtn').onclick = () => exportModal(list);
+  $('#exportBtn').onclick = () => exportModal(shown);
 }
 
 function download(name, text, type) {
