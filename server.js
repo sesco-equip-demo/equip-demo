@@ -523,6 +523,14 @@ async function api(req, res, url) {
       }
     }
     if (!allowed) return json(res, 403, { error: 'مش مسموح' });
+    /* تقرير رجع من المراجعة: تعديل الموظف بيرجع للحسابات والتشغيل على طول من غير اعتماد تاني */
+    if (newStatus === 'submitted' && row.status === 'rejected' && oldBody.rev && oldBody.rev.stage === 'employee') {
+      const at = new Date().toISOString();
+      newStatus = 'confirmed';
+      extra.rev = { ...oldBody.rev, stage: 'done', resolved: 'employee_edit', resolvedBy: ses.username, resolvedAt: at, copy: ['ops', 'accounting'] };
+      extra.revLog = [...(Array.isArray(oldBody.revLog) ? oldBody.revLog : []), { at, by: ses.username, role, action: 'employee_edit' }].slice(-50);
+      extra.rejectReason = undefined; extra.resubmitted = undefined;
+    }
     if (newStatus === 'submitted' && row.status === 'canceled') { extra.reactivated = { by: ses.username, at: new Date().toISOString() }; extra.rejectReason = undefined; }
     if (newStatus === 'canceled' && row.status !== 'canceled' && !oldBody.del) extra.del = { by: ses.username, at: new Date().toISOString(), reason: 'manual' };
     const body = { ...oldBody, ...b, ...extra }; if (b.contractors) snapRates(body); delete body.status; delete body.id; delete body.seq; delete body.archived; delete body.createdAt;
@@ -531,6 +539,7 @@ async function api(req, res, url) {
     db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run(newStatus, JSON.stringify(body), new Date().toISOString(), row.id);
     if (newStatus === 'confirmed' && row.status !== 'confirmed') { try { autoRegisterFromReport(body, ses.username); } catch (e) {} }
     if (newStatus === 'submitted' && row.status === 'canceled') audit(ses.username, 'report.reactivate', row.seq);
+    if (extra.rev && extra.rev.resolved === 'employee_edit') audit(ses.username, 'review.employee_edit', row.seq + ': copy->ops,accounting');
     if (newStatus === 'canceled' && row.status !== 'canceled') audit(ses.username, 'report.cancel', row.seq);
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
@@ -708,6 +717,71 @@ async function api(req, res, url) {
       audit(ses.username, 'dblink.migrate', (rep.ok ? 'ok' : 'MISMATCH') + ':' + rep.tables.filter(t => !t.skipped).length);
       return json(res, 200, rep);
     } catch (e) { return json(res, 200, { ok: false, fatal: String(e && e.message || e).slice(0, 300) }); }
+  }
+  /* ---------- دورة المراجعة: الحسابات تلغي وتوجّه للتشغيل، التشغيل يعدّل أو يرجّع للموظف ---------- */
+  if (p === '/api/review' && m === 'POST') {
+    const b = await readBody(req);
+    const act = String(b.action || '');
+    const row = db.prepare('SELECT * FROM reports WHERE id=?').get(String(b.id || ''));
+    if (!row) return json(res, 404, { error: 'مش موجود' });
+    const body = JSON.parse(row.body);
+    const now = new Date().toISOString();
+    const reason = String(b.reason || '').trim().slice(0, 400);
+    const rev = (body.rev && typeof body.rev === 'object') ? body.rev : null;
+    const revLog = Array.isArray(body.revLog) ? body.revLog : [];
+    const isAdmin = role === 'admin';
+    const addLog = (e) => { revLog.push(e); body.revLog = revLog.slice(-50); };
+
+    if (act === 'cancel') {
+      if (!(role === 'accounting' || isAdmin)) return json(res, 403, { error: 'مش مسموح' });
+      if (row.status === 'canceled') return json(res, 409, { error: 'التقرير ملغي بالفعل' });
+      if (row.status === 'draft') return json(res, 409, { error: 'التقرير ده لسه مسودة عند الموظف' });
+      if (!reason) return json(res, 400, { error: 'لازم تكتب سبب الإلغاء' });
+      if (closedSet().has(monthOf(body.date))) return json(res, 409, { error: 'شهر التقرير ده اتقفل. اطلب من المسؤول يعيد فتحه الأول.' });
+      body.del = { by: ses.username, at: now, reason: 'review', note: reason };
+      body.rev = { stage: 'ops', reason, by: ses.username, at: now };
+      delete body.rejectReason;
+      addLog({ at: now, by: ses.username, role, action: 'cancel', reason, from: row.status });
+      db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run('canceled', JSON.stringify(body), now, row.id);
+      audit(ses.username, 'review.cancel', (row.seq + ': ' + reason).slice(0, 300));
+      pushEvent('reports');
+      return json(res, 200, { ok: true, stage: 'ops' });
+    }
+
+    if (act === 'ops-edit') {
+      if (!(role === 'ops' || isAdmin)) return json(res, 403, { error: 'مش مسموح' });
+      if (!rev || rev.stage !== 'ops') return json(res, 409, { error: 'التقرير ده مش مستني مراجعة التشغيل' });
+      const patch = (b.patch && typeof b.patch === 'object') ? b.patch : {};
+      const keys = ['date', 'shift', 'shiftStart', 'shiftEnd', 'place', 'client', 'cargo', 'equipCount', 'supervisor', 'notes', 'employee', 'contractors', 'signature', 'totals'];
+      const applied = keys.filter(k => k in patch);
+      if (!applied.length) return json(res, 400, { error: 'مفيش تعديلات' });
+      for (const k of applied) body[k] = patch[k];
+      if ('contractors' in patch) snapRates(body);
+      delete body.rejectReason; delete body.del;
+      upReportBody(body);
+      body.rev = { ...rev, stage: 'done', resolved: 'ops_edit', resolvedBy: ses.username, resolvedAt: now, copy: ['ops', 'accounting'] };
+      addLog({ at: now, by: ses.username, role, action: 'ops_edit', fields: applied, reason });
+      db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run('confirmed', JSON.stringify(body), now, row.id);
+      audit(ses.username, 'review.ops_edit', (row.seq + ': ' + applied.join(',')).slice(0, 300));
+      pushEvent('reports');
+      return json(res, 200, { ok: true, stage: 'done' });
+    }
+
+    if (act === 'ops-return') {
+      if (!(role === 'ops' || isAdmin)) return json(res, 403, { error: 'مش مسموح' });
+      if (!rev || rev.stage !== 'ops') return json(res, 409, { error: 'التقرير ده مش مستني مراجعة التشغيل' });
+      if (!reason) return json(res, 400, { error: 'لازم تكتب السبب اللي محتاجه من الموظف' });
+      body.rejectReason = reason;
+      delete body.del;
+      body.rev = { ...rev, stage: 'employee', returnedBy: ses.username, returnedAt: now };
+      addLog({ at: now, by: ses.username, role, action: 'to_employee', reason });
+      db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run('rejected', JSON.stringify(body), now, row.id);
+      audit(ses.username, 'review.ops_return', (row.seq + ': ' + reason).slice(0, 300));
+      pushEvent('reports');
+      return json(res, 200, { ok: true, stage: 'employee' });
+    }
+
+    return json(res, 400, { error: 'إجراء غير معروف' });
   }
   if (p === '/api/close-contractor' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
