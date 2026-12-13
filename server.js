@@ -581,6 +581,14 @@ async function api(req, res, url) {
         if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; }
       if (row.status === 'confirmed' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
         if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الإعادة' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; extra.rerouted = true; extra.reroutedAt = new Date().toISOString(); }
+      /* التشغيل يعدّل تقرير بانتظار الاعتماد أو معتمد من غير ما يغيّر حالته */
+      const OPS_EDIT_KEYS = ['date', 'shift', 'shiftStart', 'shiftEnd', 'place', 'client', 'cargo', 'equipCount', 'supervisor', 'notes', 'employee', 'contractors', 'signature', 'totals'];
+      if ((row.status === 'submitted' || row.status === 'confirmed') && !('status' in b) && keys.length && onlyKeys(...OPS_EDIT_KEYS)) {
+        if (oldBody.closing) return json(res, 409, { error: 'التقرير ده داخل كشف مقاول مقفول. افتح القفل الأول وبعدها عدّله.' });
+        allowed = true; newStatus = row.status;
+        extra.opsEdit = { by: ses.username, at: new Date().toISOString() };
+        extra.opsEditLog = [...(Array.isArray(oldBody.opsEditLog) ? oldBody.opsEditLog : []), { at: extra.opsEdit.at, by: ses.username, fields: keys }].slice(-20);
+      }
     } else if (role === 'employee') {
       if (row.status === 'draft' && oldBody.createdBy === ses.username && !('createdBy' in b)) {
         if (closedSet().has(monthOf(b.date || oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل.' });
@@ -611,6 +619,7 @@ async function api(req, res, url) {
     if (newStatus === 'submitted' && row.status === 'canceled') audit(ses.username, 'report.reactivate', row.seq);
     if (extra.rev && extra.rev.resolved === 'employee_edit') audit(ses.username, 'review.employee_edit', row.seq + ': copy->ops,accounting');
     if (newStatus === 'canceled' && row.status !== 'canceled') audit(ses.username, 'report.cancel', row.seq);
+    if (extra.opsEdit) audit(ses.username, 'report.ops_edit', row.seq + ':' + keys.join(','));
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
 
