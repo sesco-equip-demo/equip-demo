@@ -187,6 +187,7 @@ const api = {
     this.listAdmins = async () => (await call('GET', '/api/users')).filter(u => u.role === 'admin').map(u => ({ username: u.username, name: u.name, hash: u.claimed ? 'x' : '' }));
     this.saveAdmin = async () => { throw new Error('الحسابات بتتدار من السيرفر'); };
     this.usersList = async () => call('GET', '/api/users');
+    this.excel = async () => call('GET', '/api/excel');
     this.userAdd = async (b) => call('POST', '/api/users', b);
     this.userSet = async (u, b) => call('PATCH', '/api/users/' + encodeURIComponent(u), b);
     this.userDel = async (u) => call('DELETE', '/api/users/' + encodeURIComponent(u));
@@ -234,6 +235,7 @@ const api = {
         this._sig = sig;
         const prev = S.reports.length;
         S.reports = list; S.prices = p; S.equipment = eq; S.contractors = ct;
+        if (S.tab === 'excel') S.xl = null;
         if (wkR) S.weeks = wkR;
         if (clR) S.closings = clR;
         S.arch = null;
@@ -1797,6 +1799,48 @@ function _xDrawingXml() {
 </xdr:wsDr>`;
 }
 const _xRels = (rid, type, target) => `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
+function packWorkbook(sheetDefs, logo) {
+    // تركيب الملف
+    const entries2 = [];
+    const sheetTag = (i) => `xl/worksheets/sheet${i + 1}.xml`;
+    let ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  ${logo ? '<Default Extension="png" ContentType="image/png"/>' : ''}
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  ${sheetDefs.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('\n')}
+  ${logo ? sheetDefs.map((_, i) => `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('\n') : ''}
+  </Types>`;
+    entries2.push({ name: '[Content_Types].xml', data: _xEnc(ct) });
+    entries2.push({ name: '_rels/.rels', data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${_xRels('rId1', 'officeDocument', 'xl/workbook.xml')}</Relationships>`) });
+    const wb = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <bookViews><workbookView/></bookViews>
+  <sheets>${sheetDefs.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>
+  </workbook>`;
+    entries2.push({ name: 'xl/workbook.xml', data: _xEnc(wb) });
+    const wbRels = sheetDefs.map((_, i) => _xRels('rId' + (i + 1), 'worksheet', `worksheets/sheet${i + 1}.xml`)).join('')
+      + _xRels('rId' + (sheetDefs.length + 1), 'styles', 'styles.xml');
+    entries2.push({ name: 'xl/_rels/workbook.xml.rels', data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRels}</Relationships>`) });
+    entries2.push({ name: 'xl/styles.xml', data: _xEnc(_xStyles()) });
+    sheetDefs.forEach((s, i) => {
+      entries2.push({ name: sheetTag(i), data: _xEnc(_xSheetXml(s.model, !!logo)) });
+      if (logo) {
+        entries2.push({ name: `xl/worksheets/_rels/sheet${i + 1}.xml.rels`, data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${_xRels('rId1', 'drawing', `../drawings/drawing${i + 1}.xml`)}</Relationships>`) });
+        entries2.push({ name: `xl/drawings/drawing${i + 1}.xml`, data: _xEnc(_xDrawingXml()) });
+        entries2.push({ name: `xl/drawings/_rels/drawing${i + 1}.xml.rels`, data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${_xRels('rId1', 'image', '../media/image1.png')}</Relationships>`) });
+      }
+    });
+    if (logo) entries2.push({ name: 'xl/media/image1.png', data: logo });
+    return _xZip(entries2);
+}
+
 function buildContractorXlsx(reps, subtitle, logo, opts) {
   const money = seesMoney();
   const byCt = {};
@@ -1913,45 +1957,7 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
       if (es.length) buildOne(name, subtitle, es, false);
     }
   }
-  // تركيب الملف
-  const entries2 = [];
-  const sheetTag = (i) => `xl/worksheets/sheet${i + 1}.xml`;
-  let ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>
-${logo ? '<Default Extension="png" ContentType="image/png"/>' : ''}
-<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-${sheetDefs.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('\n')}
-${logo ? sheetDefs.map((_, i) => `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('\n') : ''}
-</Types>`;
-  entries2.push({ name: '[Content_Types].xml', data: _xEnc(ct) });
-  entries2.push({ name: '_rels/.rels', data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${_xRels('rId1', 'officeDocument', 'xl/workbook.xml')}</Relationships>`) });
-  const wb = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<bookViews><workbookView/></bookViews>
-<sheets>${sheetDefs.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>
-</workbook>`;
-  entries2.push({ name: 'xl/workbook.xml', data: _xEnc(wb) });
-  const wbRels = sheetDefs.map((_, i) => _xRels('rId' + (i + 1), 'worksheet', `worksheets/sheet${i + 1}.xml`)).join('')
-    + _xRels('rId' + (sheetDefs.length + 1), 'styles', 'styles.xml');
-  entries2.push({ name: 'xl/_rels/workbook.xml.rels', data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRels}</Relationships>`) });
-  entries2.push({ name: 'xl/styles.xml', data: _xEnc(_xStyles()) });
-  sheetDefs.forEach((s, i) => {
-    entries2.push({ name: sheetTag(i), data: _xEnc(_xSheetXml(s.model, !!logo)) });
-    if (logo) {
-      entries2.push({ name: `xl/worksheets/_rels/sheet${i + 1}.xml.rels`, data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${_xRels('rId1', 'drawing', `../drawings/drawing${i + 1}.xml`)}</Relationships>`) });
-      entries2.push({ name: `xl/drawings/drawing${i + 1}.xml`, data: _xEnc(_xDrawingXml()) });
-      entries2.push({ name: `xl/drawings/_rels/drawing${i + 1}.xml.rels`, data: _xEnc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${_xRels('rId1', 'image', '../media/image1.png')}</Relationships>`) });
-    }
-  });
-  if (logo) entries2.push({ name: 'xl/media/image1.png', data: logo });
-  return _xZip(entries2);
+  return packWorkbook(sheetDefs, logo);
 }
 async function exportContractorsXlsx(reps, subtitle, fname, opts) {
   let logo = null;
@@ -1964,6 +1970,286 @@ async function exportContractorsXlsx(reps, subtitle, fname, opts) {
     }
   } catch (e) {}
   downloadBytes(fname, buildContractorXlsx(reps, subtitle, logo, opts), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+/* ================= تاب «إكسل»: كل المقاولين من أول يوم + شيت لكل مقاول ================= */
+const XL_HEADS = (money) => money
+  ? ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المستحق']
+  : ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
+const XL_WIDTHS = (money) => money ? [14, 20, 16, 10, 12, 12, 10, 11, 11, 11, 14] : [14, 20, 16, 10, 12, 12, 10, 11];
+const xlR2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const xlCode = (c) => { const s = String(c ?? '').trim(); return (!s || s === '0') ? '—' : s; };
+const xlEq = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/[a-z]/g, (ch) => ch.toUpperCase()).replace(/([\u0600-\u06FF])(?=[0-9A-Za-z\u0660-\u0669])/g, '$1 ');
+
+function xlEntriesFor(reps, ctName) {
+  const out = [];
+  reps.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (a.seq || 0) - (b.seq || 0))
+    .forEach(r => (r.contractors || []).forEach(c => {
+      if (ctKey(ctName_(c)) !== ctKey(ctName)) return;
+      (c.rows || []).forEach(x => out.push({ r, x }));
+    }));
+  return out;
+}
+const ctName_ = (c) => ((c && c.name) || '').trim() || 'بدون اسم';
+
+function xlTotals(entries, ctName) {
+  let work = 0, wait = 0, money = 0;
+  for (const { x } of entries) { const cc = rowCalc(x, ctName); work += cc.work || 0; wait += cc.wait || 0; money += Math.round(cc.money || 0); }
+  return { work: xlR2(work), wait: xlR2(wait), money };
+}
+
+/* شيت واحد: عنوان + ملخص + جدول + بلوك لكل شهر بإجماليه + الإجمالي النهائي */
+function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
+  const money = seesMoney();
+  const heads = XL_HEADS(money), widths = XL_WIDTHS(money);
+  const nCols = heads.length, lastCol = _xCol(nCols - 1);
+  const rows = [], merges = [];
+  const add = (h, cells) => { rows.push({ h, cells }); return rows.length; };
+  const blank = (s, from) => Array.from({ length: nCols - from }, (_, i) => ({ c: from + i, s, v: null }));
+  const mergeRow = (rn, from) => { if (nCols - 1 > from) merges.push(`${_xCol(from)}${rn}:${lastCol}${rn}`); };
+  add(36, [{ c: 0, s: XS.ttl, v: null }, { c: 1, s: XS.ttl, v: 'سيسكو ترانس · SESCO Trans' }].concat(blank(XS.ttl, 2)));
+  merges.push(`B1:${lastCol}1`);
+  add(24, [{ c: 0, s: XS.sub, v: null }, { c: 1, s: XS.sub, v: title + (subtitle ? ' · ' + subtitle : '') + ' · تصدير ' + fmtDate(todayISO()) }].concat(blank(XS.sub, 2)));
+  merges.push(`B2:${lastCol}2`);
+  const tt = xlTotals(entries, ctName);
+  const pairs = [`عدد التقارير: ${new Set(entries.map(e => e.r.seq)).size}`, `إجمالي ساعات العمل: ${fmt(tt.work)}`, `ساعات الانتظار: ${fmt(tt.wait)}`];
+  if (money) pairs.push(`إجمالي المستحق: ${fmt(tt.money)} ج`);
+  const span = Math.max(1, Math.floor(nCols / pairs.length));
+  const sumRow = rows.length + 1, sumCells = [];
+  pairs.forEach((p, i) => {
+    const c0 = i * span, c1 = i === pairs.length - 1 ? nCols - 1 : c0 + span - 1;
+    sumCells.push({ c: c0, s: XS.sum, v: p });
+    for (let cc = c0 + 1; cc <= c1; cc++) sumCells.push({ c: cc, s: XS.sum, v: null });
+    if (c1 > c0) merges.push(`${_xCol(c0)}${sumRow}:${_xCol(c1)}${sumRow}`);
+  });
+  add(32, sumCells);
+  add(10, []);
+  add(32, heads.map((h, i) => ({ c: i, s: XS.hd, v: h })));
+  const byMonth = new Map();
+  for (const e of entries) { const m = monthOf(e.r) || '—'; if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(e); }
+  const months = [...byMonth.keys()].sort();
+  let zebra = 0;
+  const dataCells = (e, z) => {
+    const { r, x } = e;
+    const cc = rowCalc(x, ctName);
+    const tS = z ? XS.txZ : XS.tx, nS = z ? XS.n2Z : XS.n2, mS = z ? XS.mnZ : XS.mn;
+    const cells = [
+      { c: 0, s: tS, v: fmtSeq(r.seq) + (r.status !== 'confirmed' ? ' *' : '') },
+      { c: 1, s: tS, v: xlEq(eqName(x)) + '\u200f' },
+      { c: 2, s: tS, v: String(r.place || '—').trim() || '—' },
+      { c: 3, s: tS, v: xlCode(x.code) },
+      { c: 4, s: nS, v: xlR2(cc.work) },
+      { c: 5, s: nS, v: xlR2(cc.wait) },
+      { c: 6, s: nS, v: xlR2(num(x.stop)) },
+      { c: 7, s: nS, v: xlR2(num(cc.discH)) }
+    ];
+    if (money) cells.push({ c: 8, s: mS, v: Math.round(num(cc.rate.work)) }, { c: 9, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 10, s: mS, v: Math.round(cc.money || 0) });
+    return cells;
+  };
+  const totalCells = (label, t) => {
+    const cells = [{ c: 0, s: XS.tLb, v: label }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null },
+      { c: 4, s: XS.tN2, v: xlR2(t.work) }, { c: 5, s: XS.tN2, v: xlR2(t.wait) }, { c: 6, s: XS.tN2, v: 0 }, { c: 7, s: XS.tN2, v: 0 }];
+    if (money) cells.push({ c: 8, s: XS.tLb, v: null }, { c: 9, s: XS.tLb, v: null }, { c: 10, s: XS.tMn, v: t.money });
+    return cells;
+  };
+  const flat = !!(opts && opts.flat);
+  for (const m of months) {
+    const list = byMonth.get(m);
+    if (!flat) {
+      const gr = rows.length + 1;
+      add(26, [{ c: 0, s: XS.grp, v: 'شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)) }].concat(blank(XS.grp, 1)));
+      mergeRow(gr, 0);
+    }
+    for (const e of list) add(34, dataCells(e, (zebra++ % 2) ? 1 : 0));
+    if (!flat) {
+      const sub = rows.length + 1;
+      add(30, totalCells('إجمالي شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)), xlTotals(list, ctName)));
+      merges.push(`A${sub}:D${sub}`);
+    }
+  }
+  const trn = rows.length + 1;
+  add(32, totalCells(totalLabel || 'الإجمالي', tt));
+  merges.push(`A${trn}:D${trn}`);
+  if (entries.some(e => e.r.status !== 'confirmed')) {
+    const un = rows.length + 1;
+    add(24, [{ c: 0, s: XS.tx, v: '* تقرير لسه غير معتمد' }].concat(blank(XS.tx, 1)));
+    merges.push(`A${un}:${lastCol}${un}`);
+  }
+  if (!entries.length) {
+    const em = rows.length + 1;
+    add(28, [{ c: 0, s: XS.tx, v: 'مفيش تقارير للمقاول ده لحد دلوقتي.' }].concat(blank(XS.tx, 1)));
+    merges.push(`A${em}:${lastCol}${em}`);
+  }
+  return { cols: widths, rows, merges };
+}
+
+/* شيت ملخص: صف لكل شهر + الإجمالي */
+function xlSummaryModel(title, lines) {
+  const money = seesMoney();
+  const heads = money ? ['الشهر', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار', 'المستحق'] : ['الشهر', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار'];
+  const widths = money ? [22, 14, 14, 14, 16] : [22, 14, 14, 14];
+  const nCols = heads.length, lastCol = _xCol(nCols - 1);
+  const rows = [], merges = [];
+  const add = (h, cells) => { rows.push({ h, cells }); return rows.length; };
+  const blank = (s, from) => Array.from({ length: nCols - from }, (_, i) => ({ c: from + i, s, v: null }));
+  add(36, [{ c: 0, s: XS.ttl, v: 'سيسكو ترانس · SESCO Trans' }].concat(blank(XS.ttl, 1)));
+  merges.push(`A1:${lastCol}1`);
+  add(24, [{ c: 0, s: XS.sub, v: title + ' · تصدير ' + fmtDate(todayISO()) }].concat(blank(XS.sub, 1)));
+  merges.push(`A2:${lastCol}2`);
+  add(10, []);
+  add(32, heads.map((h, i) => ({ c: i, s: XS.hd, v: h })));
+  let tw = 0, tq = 0, tm = 0, tn = 0;
+  lines.forEach((l, i) => {
+    const z = (i % 2) ? 1 : 0;
+    const tS = z ? XS.txZ : XS.tx, nS = z ? XS.n2Z : XS.n2, mS = z ? XS.mnZ : XS.mn;
+    tw += l.work; tq += l.wait; tm += l.money; tn += l.count;
+    const cells = [{ c: 0, s: tS, v: l.label }, { c: 1, s: nS, v: l.count }, { c: 2, s: nS, v: xlR2(l.work) }, { c: 3, s: nS, v: xlR2(l.wait) }];
+    if (money) cells.push({ c: 4, s: mS, v: Math.round(l.money) });
+    add(28, cells);
+  });
+  const trn = rows.length + 1;
+  const tCells = [{ c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tN2, v: tn }, { c: 2, s: XS.tN2, v: xlR2(tw) }, { c: 3, s: XS.tN2, v: xlR2(tq) }];
+  if (money) tCells.push({ c: 4, s: XS.tMn, v: Math.round(tm) });
+  add(32, tCells);
+  return { cols: widths, rows, merges };
+}
+
+function xlMonthLines(entries, ctName) {
+  const byMonth = new Map();
+  for (const e of entries) { const m = monthOf(e.r) || '—'; if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(e); }
+  return [...byMonth.keys()].sort().map(m => {
+    const list = byMonth.get(m), t = xlTotals(list, ctName);
+    return { label: m === '—' ? 'بدون تاريخ' : monthLabel(m), count: new Set(list.map(e => e.r.seq)).size, work: t.work, wait: t.wait, money: t.money };
+  });
+}
+
+function xlSafeSheets(defs) {
+  const used = new Set();
+  return defs.map(d => {
+    let base = String(d.name).replace(/[\\/?*\[\]:]/g, ' ').trim().slice(0, 28) || 'شيت';
+    let s = base, i = 2;
+    while (used.has(s)) s = base.slice(0, 24) + ' ' + (i++);
+    used.add(s);
+    return { name: s, model: d.model };
+  });
+}
+
+async function xlDownload(fname, defs) {
+  let logo = null;
+  try {
+    const src = BR.logo || 'logo.png';
+    const rb = await fetch(src);
+    if (rb.ok) { const buf = new Uint8Array(await rb.arrayBuffer()); if (buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50) logo = buf; }
+  } catch (e) { /* بدون لوجو */ }
+  downloadBytes(fname, packWorkbook(xlSafeSheets(defs), logo), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+/* بيانات التاب: كل التقارير من أول يوم (بما فيها المؤرشف) */
+async function ensureExcelData(force) {
+  if (S.xl && !force) return S.xl;
+  const d = await api.excel();
+  S.xl = { names: d.names || [], reports: d.reports || [], at: d.exportedAt };
+  return S.xl;
+}
+function xlContractorStats(name) {
+  const reps = (S.xl ? S.xl.reports : []) || [];
+  const entries = xlEntriesFor(reps, name);
+  const t = xlTotals(entries, name);
+  const dates = entries.map(e => String(e.r.date || '')).filter(Boolean).sort();
+  return { entries, seqs: new Set(entries.map(e => e.r.seq)).size, work: t.work, money: t.money, from: dates[0] || '', to: dates[dates.length - 1] || '', months: new Set(entries.map(e => monthOf(e.r))).size };
+}
+async function renderExcel() {
+  if (!seesMoney()) { renderHome(); return; }
+  if (!S.xl) {
+    view.innerHTML = '<div class="card"><div class="hint">بيحمّل بيانات المقاولين…</div></div>';
+    try { await ensureExcelData(); } catch (e) { view.innerHTML = `<div class="card"><div class="empty">${esc(e.message || 'مشكلة في تحميل البيانات')}</div></div>`; return; }
+    if (S.tab !== 'excel') return;
+  }
+  if (S.xlCt) return renderExcelCt(S.xlCt);
+  const q = normName(S.xlQ || '');
+  const names = (S.xl.names || []).filter(n => !q || normName(n).includes(q));
+  const rows = names.map(n => { const st = xlContractorStats(n); return { n, ...st }; })
+    .sort((a, b) => (b.money - a.money) || a.n.localeCompare(b.n, 'ar'));
+  const withData = rows.filter(r => r.seqs > 0).length;
+  view.innerHTML = `
+    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div><h2 style="margin:0">إكسل <span class="pill" style="margin-inline-start:6px">${rows.length}</span></h2>
+      <p class="hint" style="margin:2px 0 0">كل المقاولين اللي دخلوا السيستم من أول يوم · ${withData} عندهم تقارير · اضغط على أي مقاول تشوف كل تقاريره من البداية</p></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn gold small" id="xlAll">ملف واحد فيه كل المقاولين</button>
+        <button class="btn ghost small" id="xlRefresh">تحديث</button>
+      </div>
+    </div>
+    <div class="card" style="padding:10px"><div class="field" style="margin:0"><label>بحث باسم المقاول</label><input id="xlQ" value="${esc(S.xlQ || '')}" placeholder="اكتب جزء من الاسم"></div></div>
+    ${rows.length ? rows.map(r => `<div class="rep" data-xlct="${esc(r.n)}">
+        <div class="seq">${r.seqs || '—'}</div>
+        <div class="body"><div class="t">${esc(r.n)}</div>
+        <div class="m">${r.seqs ? `من ${fmtDate(r.from)} لـ ${fmtDate(r.to)} · ${r.months} شهر` : 'لسه مفيش تقارير'}</div>
+        ${seesMoney() && r.money ? `<div class="m"><b>${fmt(Math.round(r.money))} ج</b> · ${fmt(r.work)} ساعة عمل</div>` : ''}</div>
+        <span style="color:var(--muted)">‹</span></div>`).join('') : '<div class="card"><div class="empty">مفيش مقاولين مطابقين للبحث.</div></div>'}`;
+  if ($('#xlQ')) $('#xlQ').oninput = (e) => { S.xlQ = e.target.value; const pos = e.target.selectionStart; renderExcel(); const el = $('#xlQ'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } };
+  $$('[data-xlct]').forEach(n => n.onclick = () => { S.xlCt = n.dataset.xlct; renderExcel(); window.scrollTo(0, 0); });
+  if ($('#xlRefresh')) $('#xlRefresh').onclick = async () => { S.xl = null; await renderExcel(); toast('اتحدثت البيانات'); };
+  if ($('#xlAll')) $('#xlAll').onclick = async () => {
+    try {
+      await ensureExcelData(true);
+      const reps = S.xl.reports;
+      const defs = [];
+      const monthLines = [];
+      for (const n of (S.xl.names || [])) {
+        const entries = xlEntriesFor(reps, n);
+        if (!entries.length) continue;
+        defs.push({ name: n, model: xlSheetModel(n, entries, 'كشف مقاول: ' + n, 'كل التقارير من البداية', 'الإجمالي') });
+        xlMonthLines(entries, n).forEach(l => monthLines.push({ label: n + ' · ' + l.label, count: l.count, work: l.work, wait: l.wait, money: l.money }));
+      }
+      if (!defs.length) { toast('مفيش تقارير تتنزّل'); return; }
+      defs.push({ name: 'الإجمالي الشهري', model: xlSummaryModel('إجمالي كل المقاولين شهر بشهر', monthLines) });
+      await xlDownload(`كل-المقاولين-${todayISO()}.xlsx`, defs);
+      toast('نزل ملف إكسل فيه شيت لكل مقاول');
+    } catch (e) { toast(e.message || 'حصل خطأ في التنزيل'); }
+  };
+}
+async function renderExcelCt(name) {
+  const st = xlContractorStats(name);
+  const reps = (S.xl.reports || []).filter(r => xlEntriesFor([r], name).length);
+  const byMonth = new Map();
+  st.entries.forEach(e => { const m = monthOf(e.r) || '—'; if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(e); });
+  const months = [...byMonth.keys()].sort().reverse();
+  view.innerHTML = `
+    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div><h2 style="margin:0">${esc(name)}</h2>
+      <p class="hint" style="margin:2px 0 0">${st.seqs} تقرير · من ${fmtDate(st.from)} لـ ${fmtDate(st.to)} · ${st.months} شهر${seesMoney() ? ` · <b>${fmt(Math.round(st.money))} ج</b>` : ''}</p></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn gold small" id="xlOne">شيت إكسل للمقاول</button>
+        <button class="btn ghost small" id="xlBack">رجوع</button>
+      </div>
+    </div>
+    ${st.entries.length ? months.map(m => {
+      const list = byMonth.get(m), t = xlTotals(list, name);
+      return `<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>شهر ${m === '—' ? 'بدون تاريخ' : monthLabel(m)}</b>
+        <span class="hint" style="margin:0">${new Set(list.map(e => e.r.seq)).size} تقرير · ${fmt(t.work)} ساعة${seesMoney() ? ` · ${fmt(Math.round(t.money))} ج` : ''}</span></div>
+        <div style="margin-top:8px">${list.slice().sort((a, b) => (b.r.seq || 0) - (a.r.seq || 0)).map(({ r, x }) => {
+          const cc = rowCalc(x, name);
+          return `<div class="rep revrow" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body">
+            <div class="t">${esc(eqName(x))} ${statusBadge(r.status, r)}</div>
+            <div class="m">${fmtDate(r.date)} · ${esc(String(r.place || '—').trim())} · كود ${esc(String(x.code || '—'))}</div>
+            <div class="m">عمل ${fmt(cc.work)} · انتظار ${fmt(cc.wait)}${seesMoney() ? ` · <b>${fmt(Math.round(cc.money))} ج</b>` : ''}</div></div></div>`;
+        }).join('')}</div></div>`;
+    }).join('') : '<div class="card"><div class="empty">مفيش تقارير للمقاول ده لحد دلوقتي.</div></div>'}`;
+  $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
+  if ($('#xlBack')) $('#xlBack').onclick = () => { S.xlCt = null; renderExcel(); window.scrollTo(0, 0); };
+  if ($('#xlOne')) $('#xlOne').onclick = async () => {
+    try {
+      await ensureExcelData(true);
+      const entries = xlEntriesFor(S.xl.reports, name);
+      const defs = [{ name: 'الإجمالي', model: xlSummaryModel('إجمالي شهر بشهر · ' + name, xlMonthLines(entries, name)) }];
+      const byM = new Map();
+      for (const e of entries) { const m = monthOf(e.r) || '—'; if (!byM.has(m)) byM.set(m, []); byM.get(m).push(e); }
+      for (const m of [...byM.keys()].sort()) defs.push({ name: m === '—' ? 'بدون تاريخ' : monthLabel(m), model: xlSheetModel(name, byM.get(m), 'كشف مقاول: ' + name, 'شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)), 'إجمالي شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)), { flat: true }) });
+      await xlDownload(`مقاول-${name}-${todayISO()}.xlsx`, defs);
+      toast('نزل شيت إكسل ' + name);
+    } catch (e) { toast(e.message || 'حصل خطأ في التنزيل'); }
+  };
 }
 
 function reportCard(r) {
@@ -3992,6 +4278,7 @@ function render() {
   else if (S.tab === 'opsmonth') { if (S.role === 'ops' || S.role === 'admin') renderOpsMonth(); else renderForm(); }
   else if (S.tab === 'weekly') { if (S.role === 'accounting' || S.role === 'admin') renderWeekly(); else renderForm(); }
   else if (S.tab === 'cts') { if (seesMoney()) renderContractors(); else renderHome(); }
+  else if (S.tab === 'excel') { if (seesMoney()) renderExcel(); else renderHome(); }
   else if (S.tab === 'dups') { S.tab = 'list'; S.listTab = 'dups'; if (S.role === 'accounting' || S.role === 'ops' || S.role === 'admin') renderList(); else renderHome(); }
   else if (S.tab === 'closedst') { if (S.role === 'accounting' || S.role === 'admin') renderClosedStatements(); else renderForm(); }
   else if (S.tab === 'canc') { if (S.role === 'accounting' || S.role === 'ops' || S.role === 'admin') renderCanceled(); else renderHome(); }
