@@ -1542,8 +1542,8 @@ function renderList() {
   const groupsHTML = dateKeys.map(k => {
     const reps = byDate.get(k).slice().sort((a, b) => (b.seq || 0) - (a.seq || 0));
     const dayN = reps.filter(r => r.shift !== 'night').length, nightN = reps.length - dayN;
-    return `<div class="card" style="padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:2">
-        <b>${k === '—' ? 'بدون تاريخ' : fmtDate(k)}</b>
+    return `<div class="card" style="padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#eaf1f9;border:1px solid #d6e2ef">
+        <b>تقرير يوم ${k === '—' ? 'بدون تاريخ' : fmtDate(k)}</b>
         <span class="hint" style="margin:0">${reps.length} تقرير${dayN ? ` · نهاري ${dayN}` : ''}${nightN ? ` · ليلي ${nightN}` : ''}</span>
       </div>${reps.map(r => reportCard(r)).join('')}`;
   }).join('');
@@ -2002,6 +2002,7 @@ function openReport(id) {
   if (seesMoney()) actions.push(`<button class="btn small" id="mXls">إكسل</button>`);
   if (!arch && (S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`, `<button class="btn small" id="mOpsEdit">تعديل</button>`, `<button class="btn small danger" id="mReject">توجيه للموظف</button>`);
   if (!arch && (S.role === 'ops' || (S.role === 'admin' && adminSession())) && r.status === 'confirmed') actions.push(`<button class="btn small danger" id="mReroute">إعادة توجيه للموظف</button>`);
+  if (!arch && (S.role === 'accounting' || (S.role === 'admin' && adminSession())) && r.status === 'submitted') actions.push(`<button class="btn small gold" id="mAccConfirm">اعتماد</button>`);
   if (!arch && (S.role === 'accounting' || (S.role === 'admin' && adminSession())) && (r.status === 'submitted' || r.status === 'confirmed')) actions.push(`<button class="btn small danger" id="mRevCancel">إلغاء وإعادة توجيه للتشغيل</button>`);
   if (!arch && (S.role === 'ops' || S.role === 'accounting' || (S.role === 'admin' && adminSession())) && r.status === 'canceled') actions.push(`<button class="btn small gold" id="mReact">إعادة تفعيل</button>`);
   if (S.role === 'employee' && r.status === 'draft') actions.push(`<button class="btn small gold" id="mEdit">تعديل</button>`);
@@ -2024,6 +2025,14 @@ function openReport(id) {
   if ($('#mXls')) $('#mXls').onclick = () => { exportContractorsXlsx([r], 'تقرير رقم ' + fmtSeq(r.seq), `report-${fmtSeq(r.seq)}-contractors.xlsx`); toast('نزل ملف إكسل التقرير'); };
   if ($('#mConfirm')) $('#mConfirm').onclick = async () => { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('تم اعتماد التقرير'); };
   if ($('#mCancel')) $('#mCancel').onclick = async () => { await api.updateReport(r.id, { status: 'canceled' }); closeModal(); toast('اتلغى التقرير'); };
+  if ($('#mAccConfirm')) $('#mAccConfirm').onclick = () => {
+    modal(`<h3>اعتماد التقرير رقم ${fmtSeq(r.seq)} من الحسابات</h3><p class="hint">التقرير هيبقى معتمد خلاص ومش محتاج مراجعة من إدارة التشغيل، ويفضل مكانه في تاب التقارير في يومه. تقدر ترجعه بعدين بـ«إلغاء وإعادة توجيه للتشغيل» لو محتاج تعديل.</p>
+      <div class="acts" style="margin-top:10px"><button class="btn small gold" id="accGo">اعتماد</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+    $('#accGo').onclick = async () => {
+      try { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('اتعتمد التقرير من الحسابات — مش محتاج مراجعة التشغيل'); render(); }
+      catch (e) { toast(e.message || 'مش مسموح'); }
+    };
+  };
   if ($('#mRevCancel')) $('#mRevCancel').onclick = () => {
     modal(`<h3>إلغاء التقرير رقم ${fmtSeq(r.seq)} وإعادة توجيهه للتشغيل</h3>
       <p class="hint">التقرير هيتشال من الكشوف والتقفيل، وهيوصل لإدارة التشغيل في «التقارير الملغية» تراجعه: يا تعدّله بنفسها، يا ترجّعه للموظف. اكتب سبب الإلغاء (إجباري — بيتسجل في سجل الحركات وهيبان للتشغيل والموظف).</p>
