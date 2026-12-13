@@ -3431,11 +3431,8 @@ function confirmReactivate(r) {
 /* التقارير اللي لسه في دورة الإلغاء/المراجعة. اللي خلصت دورته ورجع معتمد مبيظهرش هنا تاني (تاريخه في سجل الحركات) */
 function canceledInReview() {
   const live = (S.reports || []).filter(r => !isArchived(r));
-  return live.filter(r => {
-    if (r.status === 'canceled') return true;            // ملغي فعلاً أو مستني مراجعة التشغيل
-    if (r.rev && revStageOf(r) !== 'done') return true;  // لسه مع التشغيل أو مع الموظف
-    return false;                                        // خلصت ورجع معتمد → تقرير عادي
-  });
+  /* بس اللي لسه متوقف أو راجع للموظف. أي تقرير معتمد أو بانتظار الاعتماد خرج من الدورة */
+  return live.filter(r => r.status === 'canceled' || r.status === 'rejected');
 }
 function revStageOf(r) { return (r.rev && r.rev.stage) ? r.rev.stage : (r.status === 'canceled' ? 'legacy' : 'done'); }
 function revSortNew(a, b) {
