@@ -765,7 +765,13 @@ function renderHome() {
       (r.contractors || []).some(c => normName(c.name || '').includes(nq) || (c.rows || []).some(x => normName(eqName(x)).includes(nq) || String(x.code || '').includes(q)))
     ).sort((a, b) => b.seq - a.seq).slice(0, 8);
   }
+  const dayView = S.role === 'ops' || S.role === 'accounting' || S.role === 'admin';
   const recent = all.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || b.seq - a.seq).slice(0, 5);
+  /* تقارير اليوم المختار مقسمة بمكان العمل (للتشغيل والحسابات والمسؤول) */
+  const placeOfHome = (r) => String(r.place || '').trim() || 'بدون مكان عمل';
+  const byPlace = new Map();
+  for (const r of tReps.slice().sort((a, b) => a.seq - b.seq)) { const k = placeOfHome(r); if (!byPlace.has(k)) byPlace.set(k, []); byPlace.get(k).push(r); }
+  const placeKeys = [...byPlace.keys()].sort((a, b) => byPlace.get(b).length - byPlace.get(a).length || a.localeCompare(b, 'ar'));
   const rowH = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '—')}</div></div>${statusBadge(r.status, r)}</div>`;
   view.innerHTML = `
     <div class="card"><h2><span class="n">ر</span> الرئيسية</h2>
@@ -774,14 +780,19 @@ function renderHome() {
     <div class="card"><h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${day === today ? 'النهاردة' : 'يوم'} (${fmtDate(day)}) <input type="date" id="homeDate" value="${day}" aria-label="اختار اليوم" style="font:inherit;font-size:13px;padding:4px 8px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--bg)"></h2>
       <div class="grid">
         <div class="field"><label>تقارير اليوم ده</label><div><b>${tReps.length}</b></div></div>
-        <div class="field"><label>ساعات العمل</label><div><b>${fmt(tWork)}</b></div></div>
+        ${dayView ? '' : `<div class="field"><label>ساعات العمل</label><div><b>${fmt(tWork)}</b></div></div>`}
         ${money ? `<div class="field"><label>مستحقات اليوم ده</label><div><b>${fmt(Math.round(tDue))} ج</b></div></div>` : ''}
         <div class="field"><label>مستني اعتماد</label><div><b style="color:${pend ? '#b8860b' : '#12805c'}">${pend}</b></div></div>
         ${money ? `<div class="field"><label>معدات بدون سعر</label><div><b style="color:${unpriced ? '#b3261e' : '#12805c'}">${unpriced}</b></div></div>` : ''}
       </div></div>
     ${alerts.length ? `<div class="card"><h2>تنبيهات ذكية <span class="pill" style="margin-inline-start:6px">${alerts.length}</span></h2>
       ${alerts.slice(0, 10).map(a => `<div class="rep alrt" ${a.dupct ? `data-dupct="${esc(a.dupct)}"` : `data-rep="${a.id}"`} style="border-inline-start:5px solid #b8860b"><div class="seq">${a.icon}</div><div class="body"><div class="t">${esc(a.txt)}</div></div><span style="color:var(--muted)">‹</span></div>`).join('')}</div>` : ''}
-    <div class="card"><h2>أحدث التقارير</h2>${recent.length ? recent.map(rowH).join('') : '<div class="empty">مفيش تقارير لسه.</div>'}</div>`}`;
+    ${dayView ? `<div class="card"><h2>أحدث التقارير <span class="pill" style="margin-inline-start:6px">${tReps.length}</span></h2>
+      <p class="hint" style="margin:-4px 0 0">تقارير ${fmtDate(day)} مقسمة بمكان العمل.</p>
+      ${tReps.length ? placeKeys.map(pl => `<div style="margin-top:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:2px solid var(--line);padding-bottom:6px"><b>${esc(pl)}</b><span class="pill">${byPlace.get(pl).length}</span></div>
+        ${byPlace.get(pl).map(rowH).join('')}</div>`).join('') : '<div class="empty">مفيش تقارير في اليوم ده.</div>'}</div>`
+      : `<div class="card"><h2>أحدث التقارير</h2>${recent.length ? recent.map(rowH).join('') : '<div class="empty">مفيش تقارير لسه.</div>'}</div>`}`}`;
   $('#homeQ').oninput = (e) => { S.homeQ = e.target.value; const pos = e.target.selectionStart; renderHome(); const el = $('#homeQ'); el.focus(); el.setSelectionRange(pos, pos); };
   const hd = $('#homeDate'); if (hd) hd.onchange = (e) => { S.homeDate = e.target.value || todayISO(); renderHome(); };
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
