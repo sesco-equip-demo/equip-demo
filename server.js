@@ -749,6 +749,34 @@ function repMissing(b) {
       }
       pushEvent('reports'); return json(res, 200, { ok: true, count: n });
     }
+    /* الموظف يختار الصح من مجموعته: هو يفضل (ويروح للمراجعة لو كان مرتجع)، والباقي بيتلغي بسبب duplicate */
+    if (act === 'emp-keep') {
+      if (role !== 'employee') return json(res, 403, { error: 'مش مسموح' });
+      const keepId = String(b.keepId || '');
+      if (!ids.includes(keepId)) return json(res, 400, { error: 'اختار التقرير الصحيح' });
+      const cs0 = closedSet();
+      for (const row of rows) {
+        const body = JSON.parse(row.body);
+        if (String(body.createdBy || '') !== String(ses.username)) return json(res, 403, { error: 'ده مش تقريرك' });
+        if (!['draft', 'submitted', 'dup_returned'].includes(row.status)) return json(res, 403, { error: 'التقرير ده مش في مرحلة تسمح بالاعتماد' });
+        if (body.closing) return json(res, 409, { error: 'التقرير داخل كشف مقاول مقفول. مش ممكن يتعدل من هنا.' });
+        if (cs0.has(monthOf(body.date))) return json(res, 409, { error: 'شهر التقرير اتقفل. مش ممكن يتعدل من هنا.' });
+      }
+      for (const row of rows) {
+        const body = JSON.parse(row.body);
+        if (row.id === keepId) {
+          delete body.dupRet;
+          body.dupKept = { by: ses.username, at: now };
+          upd(row, row.status === 'dup_returned' ? 'submitted' : row.status, body);
+          audit(ses.username, 'report.dup_keep', row.seq);
+        } else {
+          body.del = { by: ses.username, at: now, reason: 'duplicate', auto: true };
+          upd(row, 'canceled', body);
+          audit(ses.username, 'report.dup_auto_delete', row.seq + ':auto-after-emp-keep');
+        }
+      }
+      pushEvent('reports'); return json(res, 200, { ok: true });
+    }
     if (act === 'resolve') {
       if (role !== 'employee') return json(res, 403, { error: 'مش مسموح' });
       const keepId = String(b.keepId || '');

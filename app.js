@@ -942,23 +942,22 @@ function actorName(u, r) {
 function renderEmpDups() {
   const mine = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled'
     && (r.status === 'draft' || r.status === 'submitted' || r.status === 'dup_returned' || r.status === 'rejected'));
-  const groups = findDupGroups(mine).sort((a, b) => String(b[0].r.date || '').localeCompare(String(a[0].r.date || '')));
+  /* المجموعة اللي فيها تقرير معتمد بتتحل أوتوماتيك، فمش بتتعرض ولا بتتحسب */
+  const groups = findDupGroups(mine).filter(g => !(g.length > 1 && g.some(z => z.r.status === 'confirmed')))
+    .sort((a, b) => String(b[0].r.date || '').localeCompare(String(a[0].r.date || '')));
   const ret = mine.filter(r => r.status === 'dup_returned');
   const inGroups = new Set(groups.flatMap(g => g.map(z => z.r.id)));
   const soloRet = ret.filter(r => !inGroups.has(r.id));
-  const btnFor = (r) => {
-    const open = `<button class="btn small ghost" data-empopen="${r.id}">افتح التقرير</button>`;
-    if (r.status === 'dup_returned') return open + ` <button class="btn small gold" data-empkeep="${r.id}">اعتماد التقرير ده</button>`;
-    if (r.status === 'draft' || r.status === 'submitted') return open + ` <button class="btn small danger" data-empdel="${r.id}">احذف المكرر</button>`;
-    return open;
-  };
+  const btnFor = (r) => `<button class="btn small ghost" data-empopen="${r.id}">افتح التقرير</button>` +
+    ` <button class="btn small gold" data-empkeep="${r.id}">اعتماد التقرير</button>` +
+    ` <button class="btn small danger" data-empdel="${r.id}">حذف التقرير</button>`;
   const rowHTML = (r) => `<div class="rep" data-rep="${r.id}"><div class="seq">#${fmtSeq(r.seq)}</div>
       <div class="body"><div class="t">تقرير ${fmtSeq(r.seq)} ${statusBadge(r.status, r)}</div>
       <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)} · ${esc(r.place || '')} · ${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || '')}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${btnFor(r)}</div></div></div>`;
   view.innerHTML = `
     <div class="card"><h2>التقارير المكررة <span class="pill" style="margin-inline-start:6px">${groups.length + soloRet.length}</span></h2>
-      <p class="hint" style="margin:-4px 0 0">لو كتبت تقرير مرتين لنفس المعدة في نفس اليوم، هيظهر هنا. افتح التقريرين وقارن، وبعدها احذف المكرر قبل ما يتبعت — أو اعتمد الصحيح لو راجعلك من الحسابات أو التشغيل.</p></div>
+      <p class="hint" style="margin:-4px 0 0">لو كتبت تقرير مرتين لنفس المعدة في نفس اليوم، هيظهر هنا. افتح التقريرين وقارن، وبعدها اضغط «اعتماد التقرير» على الصح — الباقي هيتلغى أوتوماتيك — أو «حذف التقرير» لو ده المكرر.</p></div>
     ${groups.length ? groups.map(g => {
       const mixed = new Set(g.map(z => z.r.shift)).size > 1;
       const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
@@ -982,14 +981,14 @@ function renderEmpDups() {
   });
   $$('[data-empkeep]').forEach(b => b.onclick = (e) => {
     e.stopPropagation();
-    const r = (S.reports || []).find(x => x.id === b.dataset.empkeep);
-    const g0 = r && r.dupRet && r.dupRet.g;
-    const keyOf2 = (x) => [x.date, x.shift, normName((x.contractors || []).map(c => c.name).join('|')), normName(x.place || '')].join('|');
-    const group = (S.reports || []).filter(x => x.status === 'dup_returned' && (g0 ? (x.dupRet && x.dupRet.g === g0) : keyOf2(x) === keyOf2(r)));
-    modal(`<h3>اعتماد التقرير ${fmtSeq(r.seq)}</h3><p>التقرير ده هيرجع «بانتظار الاعتماد»، وباقي ${Math.max(0, group.length - 1)} تقرير في نفس المجموعة هيتحذفوا. متأكد؟</p>
+    const r = (S.reports || []).find(x => x.id === b.dataset.empkeep); if (!r) return;
+    const grp = groups.find(g => g.some(z => z.r.id === r.id)) || [{ r }];
+    const ids = grp.map(z => z.r.id);
+    const others = ids.filter(x => x !== r.id).length;
+    modal(`<h3>اعتماد التقرير ${fmtSeq(r.seq)}</h3><p>${others ? `التقرير ده هيفضل، و${others} تقرير مكرر معاه هيتلغى أوتوماتيك.` : 'التقرير ده هيتحفظ كتقريرك المعتمد في المجموعة.'}${r.status === 'dup_returned' ? ' وهيرجع «بانتظار الاعتماد» للتشغيل.' : ''} متأكد؟</p>
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small gold" id="empKeepGo">أيوه، اعتمده</button></div>`);
     $('#empKeepGo').onclick = async () => {
-      try { await api.call('POST', '/api/dup-action', { action: 'resolve', ids: group.map(x => x.id), keepId: r.id }); closeModal(); toast('اتعتمد التقرير'); await api.refresh(); renderEmpDups(); }
+      try { await api.call('POST', '/api/dup-action', { action: 'emp-keep', ids, keepId: r.id }); closeModal(); toast(others ? `اتعتمد التقرير، واتلغى ${others} تقرير مكرر` : 'اتعتمد التقرير'); await api.refresh(); renderEmpDups(); }
       catch (err) { toast(err.message || 'حصل خطأ'); }
     };
   });
