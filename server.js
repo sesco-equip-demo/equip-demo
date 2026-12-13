@@ -717,6 +717,49 @@ function repMissing(b) {
       if (!n) return json(res, 409, { error: 'مفيش تقرير اتحذف' });
       pushEvent('reports'); return json(res, 200, { ok: true, count: n });
     }
+    /* إعادة توجيه تقرير ملغي: للموظف (يرجع له بسبب) أو لإدارة التشغيل (يرجع طابور المراجعة) */
+    if (act === 'redirect') {
+      if (role !== 'accounting' && role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+      const to = String(b.to || '');
+      if (to !== 'employee' && to !== 'ops') return json(res, 400, { error: 'وجهة غير معروفة' });
+      const why = String(b.reason || '').trim();
+      if (to === 'employee' && !why) return json(res, 400, { error: 'اكتب للموظف اللي محتاج تعديله' });
+      let n = 0;
+      for (const row of rows) {
+        if (row.status !== 'canceled' && row.status !== 'rejected') continue;
+        const body = JSON.parse(row.body);
+        delete body.dismissed;
+        if (to === 'employee') {
+          body.rejectReason = why.slice(0, 300);
+          body.resubmitted = undefined;
+          upd(row, 'rejected', body);
+          audit(ses.username, 'report.redirect_employee', row.seq);
+        } else {
+          body.rejectReason = undefined;
+          body.rev = { ...(body.rev || {}), stage: 'ops', returnedBy: ses.username, returnedAt: now };
+          upd(row, 'submitted', body);
+          audit(ses.username, 'report.redirect_ops', row.seq);
+        }
+        n++;
+      }
+      if (!n) return json(res, 409, { error: 'مفيش تقرير اتحوّل' });
+      pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+    }
+    /* «حذف» من تاب الملغي: يتشال من القوايم نهائيًا مع تسجيل الحركة */
+    if (act === 'dismiss') {
+      if (role !== 'accounting' && role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+      let n = 0;
+      for (const row of rows) {
+        if (row.status !== 'canceled' && row.status !== 'rejected') continue;
+        const body = JSON.parse(row.body);
+        body.dismissed = { by: ses.username, at: now };
+        upd(row, row.status, body);
+        audit(ses.username, 'report.dismiss', row.seq);
+        n++;
+      }
+      if (!n) return json(res, 409, { error: 'مفيش تقرير اتحذف' });
+      pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+    }
     if (act === 'return' || act === 'delete') {
       if (role !== 'accounting' && role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
       let n = 0;
