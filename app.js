@@ -689,7 +689,8 @@ function findDupGroups(reps) {
   for (const r of reps) {
     if (r.status === 'rejected') continue;
     for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
-      const bk = [r.date, r.shift, normName(c.name || ''), noDrvOf(x) ? 'nd' : 'reg'].join('|');
+      /* «بدون سائق»: نفس المعدة في نفس اليوم بتتحسب تكرار حتى لو الوردية مختلفة (مفيش ساعات بتتقسم على ورديتين) */
+      const bk = [r.date, normName(c.name || ''), noDrvOf(x) ? 'nd' : ('reg|' + r.shift)].join('|');
       if (!buckets.has(bk)) buckets.set(bk, []);
       buckets.get(bk).push({ r, cname: c.name, eq: eqName(x).trim(), codeKey: nzCode(x.code).toLowerCase(), nameKey: eqKey(eqName(x)), eqId: x.eqId || '', work: +rowCalc(x, c.name).work || 0 });
     }
@@ -813,7 +814,7 @@ function renderDupInList() {
       const returned = g.some(z => z.r.status === 'dup_returned');
       const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
       return `<div class="card"><h2>${esc(g[0].eq)} · ${fmtDate(g[0].r.date)} · ${shiftLabel(g[0].r)} · ${esc(g[0].r.place || '')}</h2>
-        <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة</p>
+        <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة${(() => { const sh = new Set(g.map(z => z.r.shift)); return sh.size > 1 ? ' · <b style="color:#b45309">وردية مختلفة في نفس اليوم — راجعها</b>' : ''; })()}</p>
         ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status, z.r)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد التقرير</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div></div>`).join('')}
         <button class="btn small" data-dupret="${g.map(z => z.r.id).join(',')}" ${returned ? 'disabled' : ''} style="width:100%;margin-top:6px">${returned ? 'اترجعت للموظف ✓ مستني اختياره' : 'رجّع المجموعة للموظف يختار الصحيح'}</button>
       </div>`; }).join('') : '<div class="card"><div class="empty">مفيش تقارير مكررة هنا. 👌</div></div>'}
@@ -3699,7 +3700,7 @@ function renderNDReports() {
       ${printBrand()}
       <div class="hdr"><div><h2>كشف معدات بدون سائق — شهر ${monthLabel(m)}</h2><div style="font-size:10pt">${esc(name)}</div></div>
         <div class="meta"><div><b>الفترة:</b> من ${fmtDate(from)} لـ ${fmtDate(to)}</div><div><b>عدد المعدات:</b> ${rows.length}</div><div><b>المستحق:</b> ${fmt(Math.round(tot))} ج</div></div></div>
-      <div class="tblwrap"><table class="ctnd"><thead><tr>${['تقرير', 'المعدة', 'مكان العمل', 'الكود', 'التاريخ', 'الوردية', 'سعر بدون سائق', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <div class="tblwrap"><table class="ctnd2"><thead><tr>${['تقرير', 'المعدة', 'مكان العمل', 'الكود', 'التاريخ', 'الوردية', 'سعر بدون سائق', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(x => `<tr><td class="nw"><button class="btn ghost small" data-ndrep="${esc(String(x.id))}" style="padding:2px 6px">${fmtSeq(x.seq)}</button></td><td>${esc(x.type)}</td><td>${esc(x.place)}</td><td class="nw">${esc(x.code)}</td><td class="nw">${fmtDate(x.date)}</td><td class="nw">${esc(x.shift)}</td><td class="nw">${fmt(x.rate)}</td><td class="nw"><b>${fmt(Math.round(x.money))}</b></td></tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="6">الإجمالي · ${rows.length} معدة (${nReps} تقرير)</td><td>—</td><td class="nw">${fmt(Math.round(tot))}</td></tr></tfoot></table></div>
       <div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>
