@@ -2952,7 +2952,7 @@ function statementsIn(reps, opts) {
       if (opts && opts.onlyND && !ndRow) continue; /* «بدون سائق» بيتحسب في كشف المقاول زي أي تقرير */
       const cc = rowCalc(x, c.name);
       if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
-      const row = { date: r.date, seq: r.seq, status: r.status, nd: noDrvOf(x), type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, rateW: num(cc.rate.work), rateWt: cc.waitRate, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
+      const row = { date: r.date, seq: r.seq, shift: r.shift, status: r.status, nd: noDrvOf(x), type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, rateW: num(cc.rate.work), rateWt: cc.waitRate, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
       if (row.nd) st.ndIncluded = (st.ndIncluded || 0) + 1;
       st.rows.push(row); st.work += row.work; st.wait += row.wait; st.discH += row.discH; st.gross += row.gross; st.discCash += row.discCash; st.net += row.net;
     }
@@ -4073,7 +4073,7 @@ function statementPages(st, label, meta) {
     return `<section class="sheet">
       ${printBrand()}
       <div class="hdr"><div><h2>كشف حساب مقاول</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
-        <div class="meta"><div><b>التقرير:</b> ${fmtSeq(sq)}${head.status !== 'confirmed' ? ' *' : ''}</div><div><b>التاريخ:</b> ${fmtDate(head.date)}</div><div><b>مكان العمل:</b> ${esc(head.place || '—')}</div><div><b>الفترة:</b> ${esc(label)}</div></div></div>
+        <div class="meta"><div><b>التقرير:</b> ${fmtSeq(sq)}${head.status !== 'confirmed' ? ' *' : ''}</div><div><b>التاريخ:</b> ${fmtDate(head.date)}</div><div><b>الوردية:</b> ${esc(shiftLabel({ shift: head.shift }))}</div><div><b>مكان العمل:</b> ${esc(head.place || '—')}</div><div><b>الفترة:</b> ${esc(label)}</div></div></div>
       <table class="stm"><thead><tr>${stHead.map(h => `<th>${h}</th>`).join('')}</tr></thead>
       <tbody>${rowsHTML(rows)}</tbody>
       <tfoot><tr><td colspan="4">إجمالي التقرير</td><td>${fmt(t.work)}</td><td>${fmt(t.wait)}</td><td>${fmt(t.discH)}</td><td>—</td><td>—</td><td>${fmt(Math.round(t.gross))}</td><td>${fmt(Math.round(t.discCash))}</td><td>${fmt(Math.round(t.net))}</td></tr></tfoot></table>
@@ -4081,16 +4081,23 @@ function statementPages(st, label, meta) {
       ${foot}
     </section>`;
   });
-  const perReport = seqs.map(sq => { const rows = bySeq.get(sq), t = sum(rows); return { sq, date: rows[0].date, status: rows[0].status, n: rows.length, ...t }; });
+  const perReport = seqs.map(sq => { const rows = bySeq.get(sq), t = sum(rows); return { sq, date: rows[0].date, shift: rows[0].shift, status: rows[0].status, n: rows.length, ...t }; });
+  const shiftTot = (sh) => { const rs = st.rows.filter(r => (r.shift || 'day') === sh); const t = sum(rs); return { n: new Set(rs.map(r => r.seq)).size, ...t }; };
+  const dayT = shiftTot('day'), nightT = shiftTot('night');
   return `<section class="sheet sumsheet">
     ${printBrand()}
     <div class="hdr"><div><h2>ملخص كشف الحساب</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
       <div class="meta">${meta ? `<div><b>رقم القفل:</b> ${esc(meta.no)}</div>` : ''}<div><b>الفترة:</b> ${esc(label)}</div><div><b>عدد التقارير:</b> ${seqs.length}</div><div><b>حالة السداد:</b> ${meta ? (meta.paid ? 'مدفوع ✓' + (meta.paidAt ? ' ' + fmtDate(String(meta.paidAt).slice(0, 10)) : '') : 'غير مدفوع') : '—'}</div></div></div>
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
-    <table class="sumt"><thead><tr>${['تقرير', 'التاريخ', 'عدد المعدات', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${perReport.map(p => `<tr><td>${fmtSeq(p.sq)}${p.status !== 'confirmed' ? '*' : ''}</td><td>${fmtDate(p.date)}</td><td>${p.n}</td><td>${fmt(p.work)}</td><td>${fmt(p.wait)}</td><td>${fmt(p.discH)}</td><td>${fmt(Math.round(p.gross))}</td><td>${fmt(Math.round(p.discCash))}</td><td>${fmt(Math.round(p.net))}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td colspan="2">الإجمالي</td><td>${perReport.reduce((a, p) => a + p.n, 0)}</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
+    <table class="sumt"><thead><tr>${['تقرير', 'التاريخ', 'الوردية', 'عدد المعدات', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${perReport.map(p => `<tr><td>${fmtSeq(p.sq)}${p.status !== 'confirmed' ? '*' : ''}</td><td>${fmtDate(p.date)}</td><td>${esc(shiftLabel({ shift: p.shift }))}</td><td>${p.n}</td><td>${fmt(p.work)}</td><td>${fmt(p.wait)}</td><td>${fmt(p.discH)}</td><td>${fmt(Math.round(p.gross))}</td><td>${fmt(Math.round(p.discCash))}</td><td>${fmt(Math.round(p.net))}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="3">الإجمالي</td><td>${perReport.reduce((a, p) => a + p.n, 0)}</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
+    <table class="sumt" style="margin-top:6px"><thead><tr>${['الوردية', 'عدد التقارير', 'ساعات العمل', 'انتظار', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>
+      <tr><td>تقرير الوردية النهارية</td><td>${dayT.n}</td><td>${fmt(dayT.work)}</td><td>${fmt(dayT.wait)}</td><td>${fmt(Math.round(dayT.gross))}</td><td>${fmt(Math.round(dayT.discCash))}</td><td><b>${fmt(Math.round(dayT.net))}</b></td></tr>
+      <tr><td>تقرير الوردية الليلية</td><td>${nightT.n}</td><td>${fmt(nightT.work)}</td><td>${fmt(nightT.wait)}</td><td>${fmt(Math.round(nightT.gross))}</td><td>${fmt(Math.round(nightT.discCash))}</td><td><b>${fmt(Math.round(nightT.net))}</b></td></tr>
+    </tbody></table>
     ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
     ${st.ndIncluded ? `<div class="notes">ℹ ${st.ndIncluded} تقرير بدون سائق داخل الكشف ده ومحسوب ضمن الإجمالي، ومكتوب عليه «بدون سائق».</div>` : ''}
     ${st.unconfirmed ? `<div class="notes">* تقارير لسه غير معتمدة (${st.unconfirmed}). الكشف مبدئي لحد اعتمادها.</div>` : ''}
