@@ -4067,17 +4067,25 @@ function statementPages(st, label, meta) {
   const rowsHTML = (rows) => rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${esc(r.type)}${r.nd ? ' <b>· بدون سائق</b>' : ''}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${r.nd ? '—' : fmt(r.rateW)}</td><td>${fmt(r.rateWt)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('');
   const sum = (rows) => rows.reduce((a, r) => ({ work: a.work + r.work, wait: a.wait + r.wait, discH: a.discH + r.discH, gross: a.gross + r.gross, discCash: a.discCash + r.discCash, net: a.net + r.net }), { work: 0, wait: 0, discH: 0, gross: 0, discCash: 0, net: 0 });
   const foot = `<div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>`;
-  const pages = seqs.map((sq) => {
-    const rows = bySeq.get(sq), t = sum(rows);
-    const head = rows[0];
+  /* صفحة لكل يوم: جدول للوردية النهارية وجدول للوردية الليلية، كل واحد بعنوانه وإجماليه */
+  const dates = Array.from(new Set(seqs.map(sq => bySeq.get(sq)[0].date))).sort();
+  const shRank = (sq) => (bySeq.get(sq)[0].shift === 'night' ? 1 : 0);
+  const shName = (sh) => (sh === 'night' ? 'الوردية الليلية' : 'الوردية النهارية');
+  const pages = dates.map((d) => {
+    const daySeqs = seqs.filter(sq => bySeq.get(sq)[0].date === d).sort((a, b) => shRank(a) - shRank(b) || a - b);
+    const head0 = bySeq.get(daySeqs[0])[0];
+    const blocks = daySeqs.map((sq) => {
+      const rows = bySeq.get(sq), t = sum(rows), head = rows[0];
+      return `<div class="shifthdr"><b>تقرير ${shName(head.shift)}</b><span>تقرير رقم ${fmtSeq(sq)}${head.status !== 'confirmed' ? ' *' : ''} · عدد المعدات: ${rows.length}</span></div>
+      <table class="stm"><thead><tr>${stHead.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rowsHTML(rows)}</tbody>
+      <tfoot><tr><td colspan="4">إجمالي ${shName(head.shift)}</td><td>${fmt(t.work)}</td><td>${fmt(t.wait)}</td><td>${fmt(t.discH)}</td><td>—</td><td>—</td><td>${fmt(Math.round(t.gross))}</td><td>${fmt(Math.round(t.discCash))}</td><td>${fmt(Math.round(t.net))}</td></tr></tfoot></table>`;
+    }).join('');
     return `<section class="sheet">
       ${printBrand()}
       <div class="hdr"><div><h2>كشف حساب مقاول</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
-        <div class="meta"><div><b>التقرير:</b> ${fmtSeq(sq)}${head.status !== 'confirmed' ? ' *' : ''}</div><div><b>التاريخ:</b> ${fmtDate(head.date)}</div><div><b>الوردية:</b> ${esc(shiftLabel({ shift: head.shift }))}</div><div><b>مكان العمل:</b> ${esc(head.place || '—')}</div><div><b>الفترة:</b> ${esc(label)}</div></div></div>
-      <table class="stm"><thead><tr>${stHead.map(h => `<th>${h}</th>`).join('')}</tr></thead>
-      <tbody>${rowsHTML(rows)}</tbody>
-      <tfoot><tr><td colspan="4">إجمالي التقرير</td><td>${fmt(t.work)}</td><td>${fmt(t.wait)}</td><td>${fmt(t.discH)}</td><td>—</td><td>—</td><td>${fmt(Math.round(t.gross))}</td><td>${fmt(Math.round(t.discCash))}</td><td>${fmt(Math.round(t.net))}</td></tr></tfoot></table>
-      <div class="notes">عدد المعدات في التقرير: ${rows.length}</div>
+        <div class="meta"><div><b>التاريخ:</b> ${fmtDate(d)}</div><div><b>مكان العمل:</b> ${esc(head0.place || '—')}</div><div><b>تقارير اليوم:</b> ${daySeqs.length}</div><div><b>الفترة:</b> ${esc(label)}</div></div></div>
+      ${blocks}
       ${foot}
     </section>`;
   });
