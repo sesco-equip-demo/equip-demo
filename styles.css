@@ -236,7 +236,9 @@ table th, table td{overflow-wrap:anywhere;word-break:break-word}
   .chip{max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .grid{grid-template-columns:1fr 1fr}
   .appbar{padding:10px 12px 12px}
-  .tabs{top:58px}
+  .tabs{top:58px; gap:5px; padding:8px 10px}
+  .tab{padding:7px 11px; font-size:12.5px; white-space:nowrap}
+  .tab-n{min-width:17px; padding:0 5px; font-size:11px; line-height:17px; margin-inline-start:4px}
 }
 .role .ic svg{width:22px;height:22px}
 @media screen{ main{overflow-x:auto} .sheet{max-width:100%} }
@@ -326,6 +328,15 @@ body{background:radial-gradient(1200px 400px at 50% -120px,#dfe9f5 0%,var(--bg) 
 .pbrand .plogo{max-height:40px}
 .toast{background:var(--navy)}
 
+.tab-n{
+  display:inline-block; min-width:19px; padding:0 6px; margin-inline-start:5px;
+  border-radius:999px; background:#e6edf5; color:var(--navy);
+  font-size:11.5px; font-weight:800; line-height:18px; text-align:center;
+  font-variant-numeric:tabular-nums; vertical-align:1px
+}
+.tab.active .tab-n{background:rgba(255,255,255,.24); color:#fff}
+.tab-n.alert{background:#fde8e8; color:#b3261e}
+.tab.active .tab-n.alert{background:#fecaca; color:#7f1d1d}
 .tab.alert{background:#fdecea;color:#b42318;border-color:#f6cdc8;font-weight:800}
 .tab.alert.active{background:#d92d20;color:#fff}
 
