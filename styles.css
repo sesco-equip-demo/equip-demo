@@ -570,15 +570,21 @@ main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   .tab{flex:0 0 auto;scroll-snap-align:start;white-space:nowrap}
 }
 
-/* ٦) جداول التقرير في نافذة المعاينة: سكرول أفقي واضح مش أعمدة مقصوصة */
+/* ٦) جداول التقرير في نافذة المعاينة: سكرول أفقي بعرض محترم لكل عمود، والعناوين تتقرا */
 @media (max-width:780px){
-  .modal .box.wide{padding:12px;max-height:92dvh;overflow:auto}
+  .modal .box.wide{padding:10px;max-height:92dvh;overflow:auto;overscroll-behavior:contain}
   .modal .box.wide .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
-  .modal .box.wide table{min-width:0;width:100%;font-size:9.5px}
-  .modal .box.wide th,.modal .box.wide td{padding:4px 3px !important;white-space:normal;word-break:break-word;font-size:9.5px}
-  .modal .box.wide th{font-size:8px !important;line-height:1.2;padding:3px 2px !important;letter-spacing:-.2px}
-  .modal .box.wide td{font-size:9px !important;padding:4px 2px !important}
-  .modal .box.wide{overscroll-behavior:contain}
+  .modal .box.wide table{table-layout:auto;width:auto;min-width:100%;border-collapse:collapse}
+  .modal .box.wide th,.modal .box.wide td{
+    min-width:92px;padding:6px 7px !important;white-space:nowrap !important;
+    word-break:normal !important;overflow-wrap:normal !important;hyphens:none;letter-spacing:0
+  }
+  .modal .box.wide th{font-size:11px !important;line-height:1.35;font-weight:800}
+  .modal .box.wide td{font-size:12px !important;line-height:1.4}
+  .modal .box.wide th:first-child,.modal .box.wide td:first-child{min-width:64px}
+  .modal .box.wide th:last-child,.modal .box.wide td:last-child{min-width:120px;max-width:200px;white-space:normal !important}
+  /* مؤشر بسيط إن فيه سكرول أفقي */
+  .modal .box.wide .tblwrap{background:linear-gradient(to left,rgba(0,169,232,.10),transparent 18px) no-repeat local}
 }
 
 /* ٧) شاشة «تقرير جديد»: عمود واحد على الموبايل */
