@@ -570,6 +570,11 @@ async function api(req, res, url) {
         if (closedSet().has(monthOf(oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل. اطلب من المسؤول يعيد فتحه الأول.' });
         allowed = true;
       }
+      /* الحسابات تعتمد التقرير بنفسها — مفيش حاجة ترجع لمراجعة التشغيل */
+      if (row.status === 'submitted' && b.status === 'confirmed' && onlyKeys('status')) {
+        if (closedSet().has(monthOf(oldBody.date))) return json(res, 409, { error: 'الشهر ده اتقفل. اطلب من المسؤول يعيد فتحه الأول.' });
+        allowed = true; extra.accApproved = { by: ses.username, at: new Date().toISOString() };
+      }
     }
     else if (role === 'ops') {
       if (row.status === 'canceled' && b.status === 'submitted' && onlyKeys('status')) {
@@ -620,6 +625,7 @@ async function api(req, res, url) {
     if (extra.rev && extra.rev.resolved === 'employee_edit') audit(ses.username, 'review.employee_edit', row.seq + ': copy->ops,accounting');
     if (newStatus === 'canceled' && row.status !== 'canceled') audit(ses.username, 'report.cancel', row.seq);
     if (extra.opsEdit) audit(ses.username, 'report.ops_edit', row.seq + ':' + keys.join(','));
+    if (extra.accApproved) audit(ses.username, 'report.acc_confirm', row.seq);
     audit(ses.username, 'report.update', row.seq + ':' + keys.join(',')); pushEvent('reports'); return json(res, 200, { ok: true });
   }
 
