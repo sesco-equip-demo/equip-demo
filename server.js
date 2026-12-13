@@ -1142,10 +1142,20 @@ function repMissing(b) {
     else db.prepare('UPDATE closings SET paid_by=NULL, paid_at=NULL WHERE id=?').run(cid);
     audit(ses.username, 'contractor.pay', cid + ':' + (!!b.paid)); pushEvent('reports'); return json(res, 200, { ok: true });
   }
+  if (p === '/api/closed-months' && m === 'GET') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    return json(res, 200, db.prepare('SELECT month, closed_by, closed_at FROM closed_months ORDER BY month DESC').all());
+  }
   if (p === '/api/close-month' && m === 'POST') {
     if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
     if (!/^\d{4}-\d{2}$/.test(String(b.month))) return json(res, 400, { error: 'شهر غلط' });
+    /* زي التقفيل اليومي: مفيش إقفال شهر وفيه تقارير لسه محتاجة قرار */
+    const openRows = db.prepare('SELECT * FROM reports').all().filter(x => {
+      const b0 = JSON.parse(x.body);
+      return monthOf(b0.date) === b.month && !b0.dismissed && ['draft', 'submitted', 'rejected', 'dup_returned'].includes(x.status);
+    });
+    if (openRows.length) return json(res, 409, { error: `فيه ${openRows.length} تقرير في ${b.month} لسه مش معتمد (أو مسودة). خلّصهم الأول وبعدها اقفل الشهر.`, open: openRows.map(x => x.seq).slice(0, 20) });
     // شبكة أمان: نسخة مشفرة AES-256-GCM من تقارير الشهر قبل الإخفاء (للمسؤول بس)
     const keyFile = path.join(DATA_DIR, 'archive.key');
     if (!fs.existsSync(keyFile)) fs.writeFileSync(keyFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
