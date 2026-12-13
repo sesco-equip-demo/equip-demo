@@ -1413,6 +1413,7 @@ function archivedMonthCount() {
   for (const r of (S.reports || [])) if (isArchived(r)) { const m = monthOf(r); if (m) s.add(m); }
   return s.size;
 }
+/* eslint-disable no-unused-vars */
 /* تقارير الشهر المفتوح اللي لسه مش معتمدة (اللي بيمنع «التقفيل الشهري») */
 function monthToCloseUnconfirmed() {
   const all = S.reports || [];
@@ -1438,18 +1439,14 @@ function updateBadges() {
   if (moneyRole) {
     setTabCount('ndr', ndOpenRows(), { title: 'صفوف بدون سائق لسه مفتوحة' });
     setTabCount('pricing', unpricedEquip(), { alert: true, title: 'معدات لسه بدون سعر' });
-    setTabCount('equip', (S.equipment || []).length, { title: 'معدات مسجلة' });
-    setTabCount('cts', contractorsAll().length, { title: 'مقاولين' });
     setTabCount('weekly', S.weeks == null ? 0 : openWeekCount(), { title: 'أسابيع فيها تقارير ولسه مفتوحة' });
-    setTabCount('closedst', S.weeks == null ? 0 : (S.closings || []).length, { title: 'كشوف مقفولة' });
-    setTabCount('close', monthToCloseUnconfirmed(), { title: 'تقارير لسه غير معتمدة في الشهر المفتوح' });
-    setTabCount('archived', archivedMonthCount(), { title: 'شهور مؤرشفة' });
+    setTabCount('equip', 0); setTabCount('cts', 0); setTabCount('closedst', 0); setTabCount('close', 0); setTabCount('archived', 0);
   }
   if (opsRole) setTabCount('dayclose', dayCloseOpen(), { title: 'تقارير معتمدة مستنية التقفيل اليومي' });
   if (role === 'employee') {
-    setTabCount('mine', vis.filter(r => r.status === 'draft').length, { title: 'تقارير محفوظة لسه ما اتبعتتش' });
     setTabCount('stock', vis.filter(r => r.status !== 'draft' && r.status !== 'rejected').length, { title: 'تقارير بعتها للتشغيل' });
     setTabCount('rejected', rejectedMine().length, { alert: true, hot: true, title: 'تقارير رجعت لك للتعديل' });
+    setTabCount('mine', 0);
   }
 }
 function renderRejected() {
@@ -1457,10 +1454,10 @@ function renderRejected() {
   view.innerHTML = `
     <div class="card"><h2>الملغي <span class="pill" style="margin-inline-start:6px">${list.length}</span></h2>
       <p class="hint" style="margin:2px 0 0">دي تقارير راجعة لك من إدارة التشغيل ومحتاجة تعديل. افتح التقرير، عدّل اللي مطلوب، وابعته تاني — هيرجع للتشغيل بانتظار الاعتماد. سبب الإرجاع مكتوب تحت كل تقرير.</p></div>
-    ${list.length ? list.map(r => `<div class="rep" data-rep="${r.id}" style="border-inline-start:5px solid #d92d20">
-      <div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')}</div>
+    ${list.length ? list.map(r => `<div class="rep revrow" data-rep="${r.id}" style="border-inline-start:5px solid #b8860b">
+      <div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')} ${statusBadge('rejected')}</div>
       <div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div>
-      <div class="m" style="color:#92400e"><b>راجع من التشغيل — محتاج تعديل:</b> ${esc(r.rejectReason || '—')}</div></div>${statusBadge('rejected')}</div>${editBtn(r)}`).join('') : '<div class="card"><div class="empty">مفيش تقارير راجعة لك. 👌</div></div>'}`;
+      <div class="m" style="color:#92400e"><b>سبب الإرجاع:</b> ${esc(r.rejectReason || '—')}</div></div></div>${editBtn(r)}`).join('') : '<div class="card"><div class="empty">مفيش تقارير راجعة لك. 👌</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
   $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
 }
@@ -1567,7 +1564,7 @@ function renderList() {
     ${searchCard}
     ${chips}
     ${seesMoney() && ctNamesAll().length ? `<div class="card" style="padding:10px"><div class="field" style="margin:0"><label>كشف مقاول</label><select id="lsCtSel"><option value="">اختر مقاول عشان تشوف تقاريره وتطبع أو تصدّر كشفه لأي فترة…</option>${ctNamesAll().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div></div>` : ''}
-    ${resub.length ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${resub.length}</span><div class="hint" style="margin:2px 0 0">تقارير اترفضت وعدّلها الموظف وبعتها تاني — موجودة تحت في يومها.</div></div>` : ''}
+    ${resub.length ? `<div class="card" style="padding:10px;border-inline-start:5px solid #b8860b"><b>التقارير المعدلة</b> <span class="pill">${resub.length}</span><div class="hint" style="margin:2px 0 0">تقارير رجعت من التشغيل وعدّلها الموظف وبعتها تاني — موجودة تحت في يومها.</div></div>` : ''}
     ${shown.length ? groupsHTML : `<div class="card"><div class="empty">مفيش تقارير في الفترة دي.<br>جرّب «كل الفترات» أو اختار يوم أو شهر تاني.</div></div>`}
     <p class="hint" style="text-align:center;margin:6px 0 18px">خد نسخة احتياطية كل أسبوع من زر «تصدير».</p>`;
   if ($('#ltDup')) $('#ltDup').onclick = () => { S.listTab = 'dups'; S.dupCt = ''; renderList(); window.scrollTo(0, 0); };
@@ -1652,7 +1649,7 @@ function toCSV(list) {
     const cc = rowCalc(x, c.name);
     const line = [r.seq, r.date, shiftLabel(r), r.place || '', r.client || '', r.cargo || '', c.name || '', eqName(x), x.code || '', x.start || '', x.end || '', num(x.stop), cc.work, cc.wait, num(x.discH), num(x.discCash)];
     if (money) line.push(cc.dispRate, cc.waitRate, Math.round(cc.money));
-    line.push(x.note || '', (r.notes || '').replace(/\n/g, ' '), r.employee?.name || '', r.employee?.phone || '', r.status === 'confirmed' ? 'معتمد' : r.status === 'canceled' ? 'ملغي' : r.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد');
+    line.push(x.note || '', (r.notes || '').replace(/\n/g, ' '), r.employee?.name || '', r.employee?.phone || '', r.status === 'confirmed' ? 'معتمد' : r.status === 'canceled' ? 'ملغي' : r.status === 'rejected' ? 'راجع من التشغيل' : 'بانتظار الاعتماد');
     rows.push(line);
   })));
   const esc2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -1807,7 +1804,7 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
   reps.forEach(r => (r.contractors || []).forEach(c => { const disp = (c.name || '').trim() || 'بدون اسم'; const k = ctKey(disp); if (!(k in ctDisp)) ctDisp[k] = disp; (byCt[k] = byCt[k] || []).push({ r, c }); }));
   const used = new Set();
   const sheetName = (n) => { let s = String(n).replace(/[\\/?*\[\]:]/g, ' ').trim().slice(0, 28) || 'مقاول'; const b = s; let i = 2; while (used.has(s)) s = (b.slice(0, 24) + ' ' + i++); used.add(s); return s; };
-  const stLbl = (s) => s === 'confirmed' ? 'معتمد' : s === 'canceled' ? 'ملغي' : s === 'rejected' ? 'مرفوض' : s === 'draft' ? 'مسودة' : 'بانتظار الاعتماد';
+  const stLbl = (s) => s === 'confirmed' ? 'معتمد' : s === 'canceled' ? 'ملغي' : s === 'rejected' ? 'راجع من التشغيل' : s === 'draft' ? 'مسودة' : 'بانتظار الاعتماد';
   const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
   const heads = money
     ? ['رقم التقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المستحق']
