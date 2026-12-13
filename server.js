@@ -709,7 +709,7 @@ async function api(req, res, url) {
         const body = JSON.parse(row.body);
         delete body.dupRet;
         if (row.id === keepId) { body.dupKept = { by: ses.username, at: now }; upd(row, 'confirmed', body); audit(ses.username, 'report.dup_keep', row.seq); }
-        else { body.del = { by: ses.username, at: now, reason: 'duplicate' }; upd(row, 'canceled', body); audit(ses.username, 'report.delete', row.seq); }
+        else { body.del = { by: ses.username, at: now, reason: 'duplicate', auto: true }; upd(row, 'canceled', body); audit(ses.username, 'report.dup_auto_delete', row.seq + ':auto-after-keep'); }
         n++;
       }
       pushEvent('reports'); return json(res, 200, { ok: true, count: n });
@@ -726,7 +726,7 @@ async function api(req, res, url) {
         const body = JSON.parse(row.body);
         delete body.dupRet;
         if (row.id === keepId) { body.resubmitted = true; body.resubmittedAt = now; upd(row, 'submitted', body); audit(ses.username, 'report.dup_keep', row.seq); }
-        else { body.del = { by: ses.username, at: now, reason: 'duplicate' }; upd(row, 'canceled', body); audit(ses.username, 'report.delete', row.seq); }
+        else { body.del = { by: ses.username, at: now, reason: 'duplicate', auto: true }; upd(row, 'canceled', body); audit(ses.username, 'report.dup_auto_delete', row.seq + ':auto-after-keep'); }
       }
       pushEvent('reports'); return json(res, 200, { ok: true });
     }
