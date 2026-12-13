@@ -2497,6 +2497,7 @@ function openReport(id) {
   if (S.role === 'employee' && r.status === 'draft') actions.push(`<button class="btn small gold" id="mEdit">تعديل</button>`);
   if (S.role === 'employee' && r.status === 'rejected') actions.push(`<button class="btn small gold" id="mEdit">تعديل وإعادة إرسال</button>`);
   if (!arch && S.role === 'employee' && r.status === 'dup_returned') actions.push(`<button class="btn small gold" id="mDupKeep">اعتماد التقرير ده</button>`);
+  if (!arch && S.role === 'employee' && (r.status === 'draft' || r.status === 'dup_returned')) actions.push(`<button class="btn small danger" id="mEmpDel">حذف التقرير</button>`);
   if (!arch && S.role === 'admin' && adminSession()) {
     if (r.status !== 'confirmed' && r.status !== 'submitted' && r.status !== 'canceled') actions.push(`<button class="btn small" id="mConfirm">اعتماد</button>`);
     if (r.status !== 'canceled') actions.push(`<button class="btn small danger" id="mCancel">إلغاء التقرير</button>`);
@@ -2532,6 +2533,16 @@ function openReport(id) {
       const why = ($('#rvWhy').value || '').trim();
       if (!why) { toast('لازم تكتب سبب الإلغاء'); return; }
       try { await api.review({ action: 'cancel', id: r.id, reason: why }); closeModal(); toast('اتلغى التقرير ووصل لإدارة التشغيل للمراجعة'); render(); }
+      catch (e) { toast(e.message || 'مش مسموح'); }
+    };
+  };
+  if ($('#mEmpDel')) $('#mEmpDel').onclick = () => {
+    modal(`<h3>حذف التقرير رقم ${fmtSeq(r.seq)}</h3><p class="hint">التقرير هيتلغي ويشيله من قايمة تقاريرك، ومش هيروح للحسابات ولا التشغيل. الحركة بتتسجل باسمك. اكتب «حذف» للتأكيد.</p>
+      <div class="field"><input id="empDelWhy" placeholder="حذف"></div>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small danger" id="empDelGo">احذف التقرير</button></div>`);
+    $('#empDelGo').onclick = async () => {
+      if (($('#empDelWhy').value || '').trim() !== 'حذف') { toast('اكتب «حذف» للتأكيد'); return; }
+      try { await api.call('POST', '/api/dup-action', { action: 'self-delete', ids: [r.id] }); closeModal(); toast('اتحذف التقرير'); await api.refresh(); render(); }
       catch (e) { toast(e.message || 'مش مسموح'); }
     };
   };
@@ -3228,18 +3239,17 @@ const editBtn = (r) => `<button class="btn small gold" data-startedit="${r.id}" 
 function renderMine() {
   if (S.dupRes) { renderDupResolve(S.dupRes); return; }
   const dupRet = visibleReports().filter(r => r.status === 'dup_returned');
-  const drafts = visibleReports().filter(r => r.status === 'draft');
+  const drafts = visibleReports().filter(r => r.status === 'draft' || r.status === 'dup_returned');
   const groups = shiftGroups(drafts);
   view.innerHTML = `
     <div class="card"><h2 style="margin:0 0 6px">تقاريري <span class="pill" style="margin-inline-start:6px">${drafts.length}</span></h2>
-      <p class="hint" style="margin:0">التقارير اللي كتبتها ولسه ما اتبعتتش للتشغيل. تقدر تفتح أي تقرير وتعدّل فيه. لما تخلص الوردية اضغط «تقفيل الوردية» وكلها هتتبعت للتشغيل.</p></div>
-    ${dupRet.length ? `<div class="card" style="border:2px solid #b8860b;padding:10px"><b>⏪ عندك ${dupRet.length} تقرير مرتجع عشان التكرار</b><div class="hint" style="margin:4px 0 0">راجعهم في تاب «التقارير المكررة» — تفتح التقرير وتقارن، وتعدّل أو تحذف المكرر.</div><button class="btn small gold" id="goEmpDup" style="margin-top:8px">افتح التقارير المكررة</button></div>` : ''}
+      <p class="hint" style="margin:0">التقارير اللي في إيدك: مسودات لسه ما اتبعتتش، وتقارير راجعة محتاجة تعديل. تقدر تفتح أي تقرير وتعدّل فيه أو تحذفه. لما تخلص الوردية اضغط «تقفيل الوردية».</p></div>
+    ${dupRet.length ? `<div class="card" style="border:2px solid #b8860b;padding:10px"><b>⏪ عندك ${dupRet.length} تقرير مرتجع عشان التكرار</b><div class="hint" style="margin:4px 0 0">موجودين تحت في القايمة وعليهم علامة «مرشحة للتكرار» و«متكرر» — افتح التقرير وعدّله أو احذفه.</div></div>` : ''}
     ${groups.length ? groups.map(g => `<div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${fmtDate(g.date)} · ${shiftName(g.shift)} <span class="pill">${g.reps.length}</span></b>
       <button class="btn small" data-closeshift="${g.key}">تقفيل الوردية</button></div>
-      <div style="margin-top:8px">${g.reps.map(r => reportCard(r) + editBtn(r)).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير محفوظة. التقرير اللي تسلّمه هيظهر هنا لحد ما تقفل الوردية.</div></div>'}`;
+      <div style="margin-top:8px">${g.reps.map(r => reportCard(r) + (r.status === 'draft' ? editBtn(r) : '')).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير محفوظة. التقرير اللي تسلّمه هيظهر هنا لحد ما تقفل الوردية.</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
-  if ($('#goEmpDup')) $('#goEmpDup').onclick = () => { S.tab = 'empdup'; renderChrome(); render(); window.scrollTo(0, 0); };
   $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
   $$('[data-closeshift]').forEach(b => b.onclick = () => {
     const g = groups.find(x => x.key === b.dataset.closeshift); if (!g) return;
@@ -3263,10 +3273,10 @@ function renderMine() {
       try { if (window.__sndAlert) window.__sndAlert(); } catch (e) {}
       const list = dup.map(grp => `<div style="margin:6px 0"><b>${esc(grp[0].eq || '')}</b> · ${grp.map(z => '#' + fmtSeq(z.r.seq)).join(' · ')}</div>`).join('');
       modal(`<h3>فيه تكرار لسه متحلش (${dup.length} مجموعة)</h3>
-        <p class="hint">مش هينفع تقفّل الوردية قبل ما تحل التكرار: افتح التقريرين، قارن، واعتمد الصح — الباقي هيتحذف تلقائي.</p>
+        <p class="hint">مش هينفع تقفّل الوردية قبل ما تحل التكرار: افتح التقريرين من «تقاريري» (عليهم علامة «متكرر»)، قارن، وعدّل أو احذف التقرير الغلط.</p>
         <div class="field">${list}</div>
-        <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small gold" id="csDupGo">افتح التقارير المكررة</button></div>`);
-      $('#csDupGo').onclick = () => { closeModal(); S.tab = 'empdup'; renderChrome(); render(); window.scrollTo(0, 0); };
+        <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small gold" id="csDupGo">افتح تقاريري</button></div>`);
+      $('#csDupGo').onclick = () => { closeModal(); S.tab = 'mine'; renderChrome(); render(); window.scrollTo(0, 0); };
       return;
     }
     modal(`<h3>تقفيل الوردية</h3><p>${g.reps.length} تقرير (${fmtDate(g.date)} · ${shiftName(g.shift)}) هيتبعتوا للتشغيل، وبعدها ما تقدرش تعدّل فيهم. نسختك هتتحفظ في «المخزون».</p>
