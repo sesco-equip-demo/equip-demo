@@ -110,6 +110,20 @@
     bell(1046.5, t, 0.22, 0.16);
     bell(1396.9, t + 0.13, 0.34, 0.18);
   }
+  /* صوت «في تقارير مرتجعة لك» — مرة واحدة أول ما تفتح السيستم */
+  var pendingRet = false;
+  function playReturnedNow() {
+    var c = actx();
+    if (!c || c.state !== 'running') return false;
+    var t = c.currentTime + 0.02;
+    bell(659.3, t, 0.28, 0.17); bell(523.3, t + 0.26, 0.52, 0.17);
+    try { if (navigator.vibrate) navigator.vibrate([120, 80, 120]); } catch (e) {}
+    return true;
+  }
+  function tryRet() { if (pendingRet && playReturnedNow()) pendingRet = false; }
+  ['pointerdown', 'touchstart', 'mousedown', 'keydown', 'click'].forEach(function (ev) {
+    document.addEventListener(ev, tryRet, { passive: true });
+  });
   function playNew() {    /* وصول تقرير جديد في التشغيل — ٣ ثواني */
     if (!actx()) return;
     var t = ctx.currentTime + 0.02;
@@ -143,7 +157,18 @@
         for (var i = 0; i < list.length; i++) { ids[list[i].id] = 1; if (seen && !seen[list[i].id]) fresh.push(list[i]); }
         var first = seen === null;
         seen = ids;
-        if (first || !fresh.length || !NEW_ROLES[role()]) return;
+        if (first) {
+          /* أول فتح للسيستم: صوت لو فيه تقارير مرتجعة للمستخدم ده */
+          var r0 = role(), my0 = me();
+          var back = list.filter(function (x) {
+            if (r0 === 'employee') return (x.status === 'rejected' || x.status === 'dup_returned') && (!my0 || x.createdBy === my0);
+            if (NEW_ROLES[r0]) return !!(x.rev && x.rev.stage === 'ops');
+            return false;
+          });
+          if (back.length) { pendingRet = true; setTimeout(tryRet, 600); }
+          return;
+        }
+        if (!fresh.length || !NEW_ROLES[role()]) return;
         var mine = me();
         if (mine) fresh = fresh.filter(function (r) { return r.createdBy !== mine; });
         if (fresh.length) playNew();
