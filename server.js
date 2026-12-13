@@ -578,7 +578,7 @@ async function api(req, res, url) {
       }
       if (row.status === 'submitted' && b.status === 'confirmed' && onlyKeys('status')) allowed = true;
       if (row.status === 'submitted' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
-        if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الرفض' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; }
+        if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب للموظف اللي محتاج تعديله' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; }
       if (row.status === 'confirmed' && b.status === 'rejected' && onlyKeys('status', 'rejectReason')) {
         if (!String(b.rejectReason || '').trim()) return json(res, 400, { error: 'اكتب سبب الإعادة' }); allowed = true; extra.rejectReason = String(b.rejectReason || '').slice(0, 300); extra.resubmitted = undefined; extra.rerouted = true; extra.reroutedAt = new Date().toISOString(); }
       /* التشغيل يعدّل تقرير بانتظار الاعتماد أو معتمد من غير ما يغيّر حالته */
@@ -702,7 +702,7 @@ async function api(req, res, url) {
     if (!/^\d{4}-\d{2}$/.test(String(b.month))) return json(res, 400, { error: 'شهر غلط' });
     const rows = db.prepare('SELECT * FROM reports').all().filter(x => x.status !== 'draft' && monthOf(JSON.parse(x.body).date) === b.month);
     const open = rows.filter(x => x.status === 'submitted' || x.status === 'rejected').length;
-    if (open) return json(res, 409, { error: `فيه ${open} تقرير لسه مستني اعتماد أو مرفوض. خلّصهم الأول وبعدها قفّل الشهر.`, open });
+    if (open) return json(res, 409, { error: `فيه ${open} تقرير لسه مستني اعتماد أو راجع من التشغيل. خلّصهم الأول وبعدها قفّل الشهر.`, open });
     let n = 0;
     for (const row of rows) {
       const body = JSON.parse(row.body);
