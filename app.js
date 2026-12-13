@@ -2862,8 +2862,7 @@ function statementsIn(reps, opts) {
     if (r.status !== 'confirmed') st.unconfirmed++;
     for (const x of (c.rows || [])) {
       const ndRow = noDrvOf(x);
-      if (opts && opts.onlyND) { if (!ndRow) continue; }
-      else if (ndRow && x.ndClosed) continue; /* اتحسب قبل كده في تقفيل «بدون سائق» منفصل */
+      if (opts && opts.onlyND && !ndRow) continue; /* «بدون سائق» بيتحسب في كشف المقاول زي أي تقرير */
       const cc = rowCalc(x, c.name);
       if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
       const row = { date: r.date, seq: r.seq, status: r.status, nd: noDrvOf(x), type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, rateW: num(cc.rate.work), rateWt: cc.waitRate, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
@@ -3694,7 +3693,7 @@ function renderNDReports() {
         <div class="hint">من ${fmtDate(from)} لـ ${fmtDate(to)} · ${rows.length} معدة · المستحق <b>${fmt(Math.round(tot))} ج</b></div></div>
       <button class="btn small" id="ndrXls">إكسل</button>
       <button class="btn small gold" id="ndrPrint">طباعة</button>
-      <button class="btn small gold" id="ndrClose" ${api.mode === 'server' ? '' : 'disabled'}>قفّل كشف بدون سائق</button>
+      <button class="btn small gold" id="ndrClose" disabled title="بقى بيتحسب في كشف حساب المقاول">قفّل كشف بدون سائق</button>
     </div>
     <section class="sheet" id="sheetNDR">
       ${printBrand()}
