@@ -228,7 +228,7 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 .sheet .sigimg{max-height:52px}
 .sheet .copy{font-size:8.5pt;color:#444;text-align:center;margin-top:6px}
 @media print{
-  @page{size:auto; margin:0}
+  @page{size:A4 landscape; margin:0}
   body{background:#fff}
   .appbar,.tabs,.bar,.toast,.modal,.noprint{display:none !important}
   main{padding:0; max-width:none}
@@ -507,3 +507,91 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
 .missmsg{color:#b3261e;font-size:12px;font-weight:800;margin-top:5px}
 .missbar{border:2px solid #b3261e !important;background:#fff6f5 !important}
 .missbar>b{color:#b3261e}
+
+/* ==================== الموبايل واللمس (آيفون أولًا) ==================== */
+/* كل القواعد دي بتخص الشاشات اللمسية أو الضيقة؛ الديسكتوب زي ما هو */
+
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{min-height:100vh;min-height:100dvh}
+button,a,.tab,.chip,.rep,.role,.seg button,summary{
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+
+/* ١) الـhover مش بيتعلّق على التاتش: تأثيرات الماوس جوه (hover:hover) وبس، وعلى التاتش :active */
+@media (hover:hover) and (pointer:fine){
+  .btn:hover{filter:brightness(1.06)}
+  .tab:hover{border-color:#9fdcf5;color:var(--accent-d)}
+  .rep:hover{box-shadow:0 4px 18px rgba(16,38,60,.12)}
+  .role:hover{border-color:#9fdcf5}
+  .chip:hover{background:#e6f6fd}
+}
+.btn:active,.seg button:active,.chip:active{transform:scale(.98);filter:brightness(.96)}
+.tab:active{filter:brightness(.94)}
+.rep:active,.role:active{transform:scale(.995);background:#f7fbfe}
+.btn:active{box-shadow:0 2px 8px rgba(47,52,56,.18)}
+@media (hover:none){
+  .btn:hover,.tab:hover,.rep:hover,.role:hover,.chip:hover,.seg button:hover{filter:none}
+  *:focus:not(:focus-visible){outline:none}
+}
+
+/* ٢) منع الزوم التلقائي في سفاري: ١٦ بكسل على الأقل لكل عنصر بيتكتب فيه أو بيتضغط */
+@media (hover:none),(pointer:coarse){
+  input,select,textarea,button,.btn,.seg button,.tab,.chip{font-size:16px !important}
+  .field input,.field select,.field textarea{font-size:16px !important;padding:12px}
+  .field label{font-size:13px}
+  .btn.small{font-size:16px !important;padding:11px 14px}
+  .hint,.field .hint{font-size:12.5px}
+}
+
+/* ٣) مساحة لمس ٤٤×٤٤ على الأقل */
+@media (hover:none),(pointer:coarse){
+  .btn,.btn.small,.tab,.chip,.seg button{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+  .eq .head .del,.sigwrap .clear{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+  .rep{min-height:56px}
+  .rep .seq{min-height:44px;display:flex;align-items:center;justify-content:center}
+  .rev-acts .btn{min-height:44px}
+  details.eqgrp>summary{min-height:44px;display:flex;align-items:center}
+}
+
+/* ٤) حواف الآيفون (النوتش والشريط السفلي) وارتفاع الشاشة الحقيقي */
+.appbar{padding-top:calc(14px + env(safe-area-inset-top))}
+.tabs{top:calc(72px + env(safe-area-inset-top))}
+main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.bar{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+.toast{bottom:calc(92px + env(safe-area-inset-bottom))}
+.modal{padding:calc(18px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom))}
+.modal .box{max-height:calc(100dvh - 40px);overflow:auto;-webkit-overflow-scrolling:touch}
+
+/* ٥) التابات: صف واحد بيتسكرول بالعرض بدل ٤–٥ صفوف */
+@media (max-width:780px){
+  .tabs{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;scroll-snap-type:x proximity;padding-inline:12px}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;scroll-snap-align:start;white-space:nowrap}
+}
+
+/* ٦) جداول التقرير في نافذة المعاينة: سكرول أفقي واضح مش أعمدة مقصوصة */
+@media (max-width:780px){
+  .modal .box.wide{padding:12px;max-height:92dvh;overflow:auto}
+  .modal .box.wide .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+  .modal .box.wide table{min-width:0;width:100%;font-size:9.5px}
+  .modal .box.wide th,.modal .box.wide td{padding:4px 3px !important;white-space:normal;word-break:break-word;font-size:9.5px}
+  .modal .box.wide th{font-size:8px !important;line-height:1.2;padding:3px 2px !important;letter-spacing:-.2px}
+  .modal .box.wide td{font-size:9px !important;padding:4px 2px !important}
+  .modal .box.wide{overscroll-behavior:contain}
+}
+
+/* ٧) شاشة «تقرير جديد»: عمود واحد على الموبايل */
+@media (max-width:600px){
+  .grid,.eq .grid{grid-template-columns:1fr}
+  .grid.one{grid-template-columns:1fr}
+  .eq .grid .wide{grid-column:auto}
+  main{padding:12px 12px calc(96px + env(safe-area-inset-bottom))}
+  .card{padding:14px}
+}
+
+/* ٨) الطباعة من الموبايل: عناصر اللمس مش بتطلع في الورق */
+@media print{
+  .btn,.bar,.noprint,.modal{display:none !important}
+  .appbar{display:none !important}
+}
