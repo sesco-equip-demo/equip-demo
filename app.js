@@ -1063,7 +1063,7 @@ function renderForm() {
       ${sgTopBar()}
       <div class="grid">
         <div class="field"><label>التاريخ</label><input type="date" data-k="date" value="${esc(d.date)}"></div>
-        <div class="field"><label>الوردية</label>
+        <div class="field" data-fk="shift"><label>الوردية</label>
           <div class="seg">
             <button data-shift="day" class="${d.shift === 'day' ? 'on' : ''}">نهاري</button>
             <button data-shift="night" class="${d.shift === 'night' ? 'on' : ''}">ليلي</button>
@@ -1093,7 +1093,7 @@ function renderForm() {
         <div class="field"><label>اسم الموظف</label><input data-k="employeeName" value="${esc(d.employeeName)}"></div>
         <div class="field"><label>رقم التليفون</label><input data-k="employeePhone" inputmode="tel" value="${esc(d.employeePhone)}"></div>
       </div>
-      <div class="field" style="margin-top:10px">
+      <div class="field" data-fk="signature" style="margin-top:10px">
         <label>التوقيع (بصباعك، باللون الأحمر)</label>
         <div class="sigwrap">
           <canvas id="sig"></canvas>
@@ -1104,8 +1104,10 @@ function renderForm() {
 
     <div class="bar">
       <button class="btn gold" id="submitBtn">مراجعة التقرير</button>
+      ${(S.role === 'employee' && (!d.editingId || d.editingStatus === 'draft')) ? '<button class="btn ghost" id="draftBtn" style="flex:0 0 auto">حفظ كمسودة</button>' : ''}
     </div>`;
 
+  paintErrs();
   const recalc = () => {
     const rows = d.contractors.flatMap(c => c.rows);
     let w = 0, h = 0;
@@ -1113,7 +1115,7 @@ function renderForm() {
     const st = $('#sumTxt'); if (st) st.textContent = `${fmt(w)} · ${fmt(h)}`;
   };
   recalc();
-  $$('[data-shift]').forEach(b => b.onclick = () => { d.shift = b.dataset.shift; renderForm(); });
+  $$('[data-shift]').forEach(b => b.onclick = () => { d.shift = b.dataset.shift; if (S.formErrs) S.formErrs = S.formErrs.filter(x => x !== 'shift'); renderForm(); });
   if ($('#addContractor')) $('#addContractor').onclick = () => submitReport(true);
   $$('[data-addrow]').forEach(b => b.onclick = () => {
     const ci = +b.dataset.addrow;
@@ -1136,6 +1138,7 @@ function renderForm() {
   wireSg();
   initSig();
   $('#submitBtn').onclick = reviewReport;
+  if ($('#draftBtn')) $('#draftBtn').onclick = () => submitReport(false, true);
   if ($('#cancelEdit')) $('#cancelEdit').onclick = () => { const was = S.draft.editingStatus, rev = S.draft.reviewEdit; S.draft = newDraft(); S.tab = rev ? 'revw' : (was === 'draft' ? 'mine' : 'rejected'); renderChrome(); render(); };
 }
 
@@ -1186,6 +1189,11 @@ function onFormInput(e) {
   const t = e.target;
   const k = t.dataset.k;
   if (!k) return;
+  if (S.formErrs) {
+    clearErr(k);
+    const md = k.match(/^(c\.\d+\.r\.\d+)\.noDriver$/);
+    if (md && t.checked) { clearErr(md[1] + '.start'); clearErr(md[1] + '.end'); }
+  }
   const path = k.split('.').map(p => p === 'r' ? 'rows' : p === 'c' ? 'contractors' : p).join('.');
   setPath(S.draft, path, t.type === 'checkbox' ? t.checked : t.value);
   const mn = k.match(/^c\.(\d+)\.name$/);
@@ -1255,6 +1263,7 @@ function initSig() {
     octx.fillRect(0, 0, off.width, off.height);
     octx.drawImage(cv, 0, 0, off.width, off.height);
     S.draft.signature = off.toDataURL('image/jpeg', 0.6);
+    if (S.formErrs) clearErr('signature');
   };
   cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
@@ -1285,9 +1294,81 @@ function validateDraft(d) {
   if (!d.signature) return 'التوقيع مطلوب';
   return null;
 }
+/* ================= إلزامية بيانات التقرير: كل حاجة مطلوبة ما عدا «مشرف الوردية» ================= */
+function fullErrs(d) {
+  const out = [];
+  const add = (k, label) => out.push({ k, label });
+  if (!String(d.date || '').trim()) add('date', 'التاريخ');
+  if (!d.shift) add('shift', 'الوردية');
+  if (!String(d.place || '').trim()) add('place', 'اسم الباخرة / مكان العمل');
+  if (!String(d.client || '').trim()) add('client', 'العميل');
+  if (!String(d.cargo || '').trim()) add('cargo', 'نوع البضاعة');
+  if (!String(d.equipCount || '').trim()) add('equipCount', 'عدد المعدات');
+  (d.contractors || []).forEach((c, ci) => {
+    if (!String(c.name || '').trim()) add(`c.${ci}.name`, `اسم المقاول ${ci + 1}`);
+    (c.rows || []).forEach((r, ri) => {
+      const tag = `مقاول ${ci + 1} · معدة ${ri + 1}`;
+      if (!String(r.type || '').trim()) add(`c.${ci}.r.${ri}.type`, `نوع المعدة (${tag})`);
+      if (!String(r.code || '').trim()) add(`c.${ci}.r.${ri}.code`, `كود المعدة (${tag})`);
+      if (!r.noDriver) {
+        if (!String(r.start || '').trim()) add(`c.${ci}.r.${ri}.start`, `بداية التشغيل (${tag})`);
+        if (!String(r.end || '').trim()) add(`c.${ci}.r.${ri}.end`, `نهاية التشغيل (${tag})`);
+      }
+    });
+  });
+  if (!String(d.employeeName || '').trim()) add('employeeName', 'اسم الموظف');
+  if (!d.signature) add('signature', 'التوقيع');
+  return out;
+}
+function repToDraft(r) {
+  return {
+    date: r.date, shift: r.shift, place: r.place, client: r.client, cargo: r.cargo, equipCount: r.equipCount || '',
+    contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x })) })),
+    employeeName: (r.employee || {}).name || '', signature: r.signature || ''
+  };
+}
+function showErrs(errs) {
+  S.formErrs = errs.map(e => e.k); S.scrollErr = true;
+  if (S.tab !== 'new') { S.tab = 'new'; renderChrome(); }
+  render();
+  toast(`فيه ${errs.length} خانة ناقصة — الخانات المتعلمة بالأحمر مطلوبة`, 4500);
+}
+function clearErr(k) {
+  if (!S.formErrs) return;
+  const i = S.formErrs.indexOf(k); if (i < 0) return;
+  S.formErrs.splice(i, 1);
+  const el = view.querySelector(`[data-k="${k}"]`) || view.querySelector(`[data-fk="${k}"]`);
+  if (el) { const fld = el.closest('.field') || el.closest('.sigwrap') || el; fld.classList.remove('miss'); const m = fld.querySelector('.missmsg'); if (m) m.remove(); }
+  if (!S.formErrs.length) { S.formErrs = null; const b = view.querySelector('.missbar'); if (b) b.remove(); }
+  else { const n = view.querySelector('.missbar b'); if (n) n.textContent = `${S.formErrs.length} خانة ناقصة`; }
+}
+function paintErrs() {
+  const ks = S.formErrs || [];
+  if (!ks.length) return;
+  const hits = [];
+  ks.forEach(k => {
+    const el = view.querySelector(`[data-k="${k}"]`) || view.querySelector(`[data-fk="${k}"]`);
+    if (!el) return;
+    const fld = el.closest('.field') || el.closest('.sigwrap') || el;
+    fld.classList.add('miss');
+    if (!fld.querySelector('.missmsg')) { const m = document.createElement('div'); m.className = 'missmsg'; m.textContent = 'الخانة دي مطلوبة'; fld.appendChild(m); }
+    hits.push(fld);
+  });
+  const banner = document.createElement('div');
+  banner.className = 'card missbar';
+  banner.innerHTML = `<b>${ks.length} خانة ناقصة</b><div class="hint" style="margin-top:4px">كل بيانات التقرير مطلوبة ما عدا «مشرف الوردية». كمّل الخانات المتعلمة بالأحمر وبعدها سلّم التقرير.</div>`;
+  view.insertBefore(banner, view.firstChild);
+  if (S.scrollErr) {
+    S.scrollErr = false;
+    if (hits[0]) { const y = hits[0].getBoundingClientRect().top + window.scrollY - 80; window.scrollTo(0, Math.max(0, y)); }
+  }
+}
+
 function reviewReport() {
   const d = S.draft;
+  const errs = fullErrs(d); if (errs.length) { showErrs(errs); return; }
   const err = validateDraft(d); if (err) { toast(err); return; }
+  S.formErrs = null;
   const rep = {
     seq: d.editingSeq || '—', date: d.date, shift: d.shift, shiftStart: '', shiftEnd: '', place: d.place, client: d.client, cargo: d.cargo, equipCount: (d.equipCount || '').trim(),
     supervisor: d.supervisor, notes: d.notes,
@@ -1312,10 +1393,12 @@ function reviewReport() {
 }
 
 /* ================= submit ================= */
-async function submitReport(andNext) {
+async function submitReport(andNext, draftOnly) {
   const d = S.draft;
   const rows = d.contractors.flatMap(c => c.rows.map(r => ({ ...r, work: rowCalc(r).work })));
+  const errs = fullErrs(d); if (!draftOnly && errs.length) { showErrs(errs); return; }
   const err = validateDraft(d); if (err) { toast(err); return; }
+  S.formErrs = null;
 
   const dup = d.editingId ? null : S.reports.find(r => r.status !== 'canceled' && r.date === d.date && r.shift === d.shift
     && (r.contractors || []).some(c => normName(c.name) === normName(d.contractors[0].name))
@@ -3139,7 +3222,7 @@ function startEdit(id) {
     contractors: (r.contractors || []).map(c => ({ name: c.name, rows: (c.rows || []).map(x => ({ ...x, work: '' })) })),
     notes: r.notes, employeeName: r.employee?.name || '', employeePhone: r.employee?.phone || '', signature: r.signature || ''
   };
-  S.tab = 'new'; closeModal(); renderChrome(); render(); window.scrollTo(0, 0);
+  S.tab = 'new'; S.formErrs = null; S.scrollErr = false; closeModal(); renderChrome(); render(); window.scrollTo(0, 0);
 }
 const editBtn = (r) => `<button class="btn small gold" data-startedit="${r.id}" style="margin:-4px 0 10px;width:100%">تعديل التقرير</button>`;
 function renderMine() {
@@ -3160,6 +3243,18 @@ function renderMine() {
   $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
   $$('[data-closeshift]').forEach(b => b.onclick = () => {
     const g = groups.find(x => x.key === b.dataset.closeshift); if (!g) return;
+    /* قبل التقفيل: كل بيانات التقرير لازم تكون كاملة (ما عدا مشرف الوردية) */
+    const inc = g.reps.map(r => ({ r, miss: fullErrs(repToDraft(r)) })).filter(x => x.miss.length);
+    if (inc.length) {
+      try { if (window.__sndAlert) window.__sndAlert(); } catch (e) {}
+      const list = inc.map(x => `<div style="margin:8px 0"><b>تقرير #${fmtSeq(x.r.seq)}</b><div class="hint" style="color:#b3261e;font-weight:700">ناقص: ${x.miss.map(m => esc(m.label)).join(' · ')}</div><button class="btn small ghost" data-opennac="${x.r.id}" style="margin-top:6px">افتح وكمّل</button></div>`).join('');
+      modal(`<h3>مش هينفع تقفّل الوردية</h3>
+        <p class="hint">${inc.length} تقرير فيهم خانات ناقصة. كل بيانات التقرير مطلوبة ما عدا «مشرف الوردية» — كمّلهم الأول وبعدها اقفل الوردية.</p>
+        <div class="field">${list}</div>
+        <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+      $$('[data-opennac]').forEach(b => b.onclick = () => { closeModal(); startEdit(b.dataset.opennac); });
+      return;
+    }
     /* قبل التقفيل: لو فيه تقرير مكرر لسه متحلش في الوردية دي — إنذار وفتح تاب المكرر */
     const ids = new Set(g.reps.map(r => r.id));
     const dup = findDupGroups((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled' && (r.status === 'draft' || r.status === 'submitted' || r.status === 'dup_returned')))

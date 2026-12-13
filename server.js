@@ -567,6 +567,36 @@ async function api(req, res, url) {
       db.exec('COMMIT'); return json(res, 200, { seq: next });
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
+/* كل بيانات التقرير إلزامية ما عدا اسم مشرف الوردية */
+function repMissing(b) {
+  const miss = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String((b && b.date) || ''))) miss.push('التاريخ');
+  if (!['day', 'night'].includes(b && b.shift)) miss.push('الوردية');
+  if (!String((b && b.place) || '').trim()) miss.push('اسم الباخرة / مكان العمل');
+  if (!String((b && b.client) || '').trim()) miss.push('العميل');
+  if (!String((b && b.cargo) || '').trim()) miss.push('نوع البضاعة');
+  if (!String((b && b.equipCount) || '').trim()) miss.push('عدد المعدات');
+  const cts = Array.isArray(b && b.contractors) ? b.contractors : [];
+  if (!cts.length) miss.push('المقاول');
+  cts.forEach((c, i) => {
+    const cn = String((c && c.name) || '').trim();
+    if (!cn) miss.push(`اسم المقاول (${i + 1})`);
+    const rows = Array.isArray(c && c.rows) ? c.rows : [];
+    if (!rows.length) miss.push(`معدة للمقاول ${cn || i + 1}`);
+    rows.forEach((r, j) => {
+      const tag = `${cn || 'مقاول ' + (i + 1)} · معدة ${j + 1}`;
+      if (!String((r && r.type) || '').trim()) miss.push(`نوع المعدة (${tag})`);
+      if (!String((r && r.code) || '').trim()) miss.push(`كود المعدة (${tag})`);
+      if (!(r && r.noDriver)) {
+        if (!String((r && r.start) || '').trim()) miss.push(`بداية التشغيل (${tag})`);
+        if (!String((r && r.end) || '').trim()) miss.push(`نهاية التشغيل (${tag})`);
+      }
+    });
+  });
+  if (!b || !b.employee || !String(b.employee.name || '').trim()) miss.push('اسم الموظف');
+  if (!b || !b.signature) miss.push('التوقيع');
+  return miss;
+}
   if (p === '/api/reports' && m === 'POST') {
     if (role !== 'employee' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
     const b = await readBody(req);
@@ -646,6 +676,11 @@ async function api(req, res, url) {
     if (newStatus === 'submitted' && row.status === 'canceled') { extra.reactivated = { by: ses.username, at: new Date().toISOString() }; extra.rejectReason = undefined; }
     if (newStatus === 'canceled' && row.status !== 'canceled' && !oldBody.del) extra.del = { by: ses.username, at: new Date().toISOString(), reason: 'manual' };
     const body = { ...oldBody, ...b, ...extra }; if (b.contractors) snapRates(body); delete body.status; delete body.id; delete body.seq; delete body.archived; delete body.createdAt;
+    /* الموظف ميعرفش يبعت تقرير ناقص (ما عدا مشرف الوردية) */
+    if (role === 'employee' && newStatus === 'submitted' && row.status !== 'submitted') {
+      const miss = repMissing(body);
+      if (miss.length) return json(res, 400, { error: 'التقرير ناقص: ' + miss.slice(0, 3).join(' · '), missing: miss });
+    }
     if (body.rejectReason === undefined || (newStatus !== 'rejected' && role !== 'admin')) { if (newStatus === 'submitted') delete body.rejectReason; }
     upReportBody(body);
     db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run(newStatus, JSON.stringify(body), new Date().toISOString(), row.id);
@@ -736,6 +771,17 @@ async function api(req, res, url) {
     if (role !== 'employee') return json(res, 403, { error: 'للموظف بس' });
     const b = await readBody(req);
     const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+    /* مفيش تقرير يتسلم ببيانات ناقصة (ما عدا مشرف الوردية) */
+    const bad = [];
+    for (const id of ids) {
+      const row = db.prepare('SELECT * FROM reports WHERE id=?').get(id);
+      if (!row || row.status !== 'draft') continue;
+      const body0 = JSON.parse(row.body);
+      if (body0.createdBy !== ses.username) continue;
+      const miss = repMissing(body0);
+      if (miss.length) bad.push({ seq: row.seq, miss });
+    }
+    if (bad.length) return json(res, 400, { error: `فيه ${bad.length} تقرير فيهم بيانات ناقصة. كمّلهم الأول — تقرير ${bad[0].seq}: ${bad[0].miss.slice(0, 3).join(' · ')}`, missing: bad });
     let n = 0; const now = new Date().toISOString();
     for (const id of ids) {
       const row = db.prepare('SELECT * FROM reports WHERE id=?').get(id);
