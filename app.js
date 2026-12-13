@@ -794,6 +794,25 @@ function renderDupInList() {
   const all = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
   const allGroups = findDupGroups(all);
   let groups = allGroups;
+  /* فيه تقرير معتمد جوه المجموعة؟ الباقي بيتلغي أوتوماتيك، والمجموعة بتختفي من العرض */
+  const confGroups = allGroups.filter(g => g.length > 1 && g.some(z => z.r.status === 'confirmed'));
+  if (confGroups.length) {
+    S.dupAuto = S.dupAuto || new Set();
+    const keyOf = (g) => g.map(z => z.r.id).sort().join(',');
+    const todo = confGroups.filter(g => !S.dupAuto.has(keyOf(g)));
+    todo.forEach(g => S.dupAuto.add(keyOf(g)));
+    groups = groups.filter(g => !(g.length > 1 && g.some(z => z.r.status === 'confirmed')));
+    if (todo.length) {
+      (async () => {
+        for (const g of todo) {
+          const keep = g.find(z => z.r.status === 'confirmed');
+          try { await api.call('POST', '/api/dup-action', { action: 'keep', ids: g.map(z => z.r.id), keepId: keep.r.id }); } catch (e) {}
+        }
+        try { await api.refresh(); } catch (e) {}
+        renderDupInList();
+      })();
+    }
+  }
   if (ct) groups = groups.filter(g => normName(g[0].cname || '') === normName(ct));
   const grpDate = (g) => String(g[0].r.date || '');
   const grpSeq = (g) => Math.max(...g.map(z => z.r.seq || 0));
@@ -2455,6 +2474,20 @@ function dupIdSet() {
   _dupIds = { src, set };
   return set;
 }
+/* مجموعة التكرار اللي فيها التقرير ده (على كل التقارير الظاهرة للمستخدم) */
+function dupGroupOf(r) {
+  const all = (S.reports || []).filter(x => !isArchived(x) && x.status !== 'canceled');
+  for (const g of findDupGroups(all)) if (g.some(z => z.r.id === r.id)) return g;
+  return null;
+}
+/* اعتماد التقرير: لو عنده تكرار، الباقي بيتلغي أوتوماتيك (نفس منطق شاشة التكرار) */
+async function approveWithDup(r) {
+  const g = dupGroupOf(r);
+  const others = g ? g.filter(z => z.r.id !== r.id && z.r.status !== 'draft' && z.r.status !== 'canceled') : [];
+  if (!others.length) { await api.updateReport(r.id, { status: 'confirmed' }); return 0; }
+  await api.call('POST', '/api/dup-action', { action: 'keep', ids: g.map(z => z.r.id), keepId: r.id });
+  return others.length;
+}
 function reportCard(r) {
   const t = r.totals || totalsOf(r);
   const eqFlag = (r.contractors || []).some(c => (c.rows || []).some(x => x.eqReview));
@@ -2514,13 +2547,16 @@ function openReport(id) {
     <div class="acts" style="margin-top:12px;flex-wrap:wrap">${actions.join('')}</div>`, 'wide');
   $('#mPrint').onclick = () => { closeModal(); printReport(r); };
   if ($('#mXls')) $('#mXls').onclick = () => { exportContractorsXlsx([r], 'تقرير رقم ' + fmtSeq(r.seq), `report-${fmtSeq(r.seq)}-contractors.xlsx`); toast('نزل ملف إكسل التقرير'); };
-  if ($('#mConfirm')) $('#mConfirm').onclick = async () => { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('تم اعتماد التقرير'); };
+  if ($('#mConfirm')) $('#mConfirm').onclick = async () => {
+    try { const n = await approveWithDup(r); closeModal(); toast(n ? `اتعتمد التقرير، واتلغى ${n} تقرير مكرر أوتوماتيك` : 'تم اعتماد التقرير'); await api.refresh(); render(); }
+    catch (e) { toast(e.message || 'حصل خطأ في الاعتماد'); }
+  };
   if ($('#mCancel')) $('#mCancel').onclick = async () => { await api.updateReport(r.id, { status: 'canceled' }); closeModal(); toast('اتلغى التقرير'); };
   if ($('#mAccConfirm')) $('#mAccConfirm').onclick = () => {
     modal(`<h3>اعتماد التقرير رقم ${fmtSeq(r.seq)} من الحسابات</h3><p class="hint">التقرير هيبقى معتمد خلاص ومش محتاج مراجعة من إدارة التشغيل، ويفضل مكانه في تاب التقارير في يومه. تقدر ترجعه بعدين بـ«إلغاء وإعادة توجيه للتشغيل» لو محتاج تعديل.</p>
       <div class="acts" style="margin-top:10px"><button class="btn small gold" id="accGo">اعتماد</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
     $('#accGo').onclick = async () => {
-      try { await api.updateReport(r.id, { status: 'confirmed' }); closeModal(); toast('اتعتمد التقرير من الحسابات — مش محتاج مراجعة التشغيل'); render(); }
+      try { const n = await approveWithDup(r); closeModal(); toast(n ? `اتعتمد التقرير، واتلغى ${n} تقرير مكرر أوتوماتيك` : 'اتعتمد التقرير من الحسابات — مش محتاج مراجعة التشغيل'); await api.refresh(); render(); }
       catch (e) { toast(e.message || 'مش مسموح'); }
     };
   };
