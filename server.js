@@ -666,6 +666,22 @@ async function api(req, res, url) {
     if (!rows.length) return json(res, 404, { error: 'مش موجود' });
     const now = new Date().toISOString();
     const upd = (row, st, body) => db.prepare('UPDATE reports SET status=?, body=?, updated_at=? WHERE id=?').run(st, JSON.stringify(body), now, row.id);
+    if (act === 'self-delete') {
+      if (role !== 'employee' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
+      const cs = closedSet();
+      let n = 0;
+      for (const row of rows) {
+        const body = JSON.parse(row.body);
+        if (role === 'employee' && String(body.createdBy || '') !== String(ses.username)) return json(res, 403, { error: 'ده مش تقريرك' });
+        if (row.status === 'canceled') continue;
+        if (body.closing) return json(res, 409, { error: 'التقرير ده داخل كشف مقاول مقفول. مش ممكن يتحذف من هنا.' });
+        if (cs.has(monthOf(body.date))) return json(res, 409, { error: 'شهر التقرير اتقفل. مش ممكن يتحذف من هنا.' });
+        body.del = { by: ses.username, at: now, reason: 'duplicate-self' };
+        upd(row, 'canceled', body); audit(ses.username, 'report.self_delete_dup', row.seq); n++;
+      }
+      if (!n) return json(res, 409, { error: 'مفيش تقرير اتحذف' });
+      pushEvent('reports'); return json(res, 200, { ok: true, count: n });
+    }
     if (act === 'return' || act === 'delete') {
       if (role !== 'accounting' && role !== 'ops' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
       let n = 0;
