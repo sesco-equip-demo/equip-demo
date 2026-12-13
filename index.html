@@ -124,6 +124,14 @@
   ['pointerdown', 'touchstart', 'mousedown', 'keydown', 'click'].forEach(function (ev) {
     document.addEventListener(ev, tryRet, { passive: true });
   });
+  /* إنذار: فيه تقرير مكرر لسه متحلش قبل تقفيل الوردية */
+  function playAlert() {
+    var c = actx(); if (!c) return;
+    var t = c.currentTime + 0.02;
+    bell(880.0, t, 0.18, 0.2); bell(880.0, t + 0.24, 0.18, 0.2); bell(659.3, t + 0.5, 0.55, 0.2);
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
+  }
+  window.__sndAlert = playAlert;
   function playNew() {    /* وصول تقرير جديد في التشغيل — ٣ ثواني */
     if (!actx()) return;
     var t = ctx.currentTime + 0.02;
