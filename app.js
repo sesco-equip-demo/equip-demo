@@ -225,6 +225,7 @@ const api = {
           canWeeks ? callC('/api/weekly').catch(() => null) : null,
           canWeeks ? callC('/api/closings').catch(() => null) : null
         ]);
+        if (canWeeks) { try { S.closedMonths = await callC('/api/closed-months'); } catch (e) {} }
         const eq = eqR || S.equipment, ct = ctR || S.contractors;
         api.online = true; paintConn();
         const sig = JSON.stringify([list, p, eq, ct, wkR, clR]);
@@ -3521,28 +3522,33 @@ function renderClose() {
   const isAdm = S.role === 'admin' && !!adminSession();
   const all = S.reports || [];
   const months = Array.from(new Set([...all.map(monthOf).filter(Boolean), todayISO().slice(0, 7)])).sort().reverse();
-  if (!S.closeMonth || !months.includes(S.closeMonth)) S.closeMonth = months.find(m => !all.some(r => monthOf(r) === m && isArchived(r))) || months[0];
+  if (!S.closeMonth) S.closeMonth = todayISO().slice(0, 7);
   const m = S.closeMonth;
   const reps = all.filter(r => monthOf(r) === m);
-  const closed = reps.length ? reps.every(isArchived) : (api.mode === 'server' ? false : closedList().includes(m));
+  const closedByList = (S.closedMonths || []).some(x => x.month === m);
+  const closed = closedByList || (reps.length ? reps.every(isArchived) : (api.mode === 'server' ? false : closedList().includes(m)));
   const live = reps.filter(r => r.status !== 'canceled');
   const unconf = live.filter(r => r.status !== 'confirmed').length;
   const sts = statementsFor(m);
   const closingsM = (S.weeks == null ? [] : (S.closings || [])).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
   const clNetOf = (cl) => { const stt = statementsIn(cl.list, cl.kind === 'nd' ? { onlyND: true } : undefined).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
   const clLine = (cl) => `<div class="rep" data-clm="${cl.id}" style="margin-inline-start:16px;background:var(--bg)"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} · كشف مقفول ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · ${cl.kind === 'nd' ? 'مدمج في كشف المقاول (مفيش مبلغ منفصل)' : 'المستحق ' + fmt(clNetOf(cl)) + ' ج'}</div></div><span style="color:var(--muted)">‹</span></div>`;
+  const cmRec = (S.closedMonths || []).find(x => x.month === m);
+  const whoDid = (u) => { const s2 = String(u || ''); return s2.includes('@') ? s2.split('@')[0] : actorName(s2); };
   const stmQ = normName(S.stmQuery || '');
   const shownSts = sts.filter(st => !stmQ || normName(st.name).includes(stmQ));
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">ش</span> التقفيل الشهري</h2>
-      <div class="field" style="margin-bottom:10px"><label>الشهر</label>
-        <select id="clMonth">${months.map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${monthLabel(x)}${all.some(r => monthOf(r) === x && isArchived(r)) ? ' (مقفول)' : ''}</option>`).join('')}</select></div>
+      <div class="field" style="margin-bottom:10px"><label>اختار الشهر والسنة</label>
+        <input type="month" id="clMonth" value="${esc(m)}" style="font:inherit;font-size:15px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)">
+      </div>
+      <p class="hint" style="margin:-6px 0 10px">${monthLabel(m)}${cmRec ? ` · اتقفل ${cmRec.closed_at ? 'يوم ' + fmtDate(String(cmRec.closed_at).slice(0, 10)) : ''}${cmRec.closed_by ? ' بواسطة ' + esc(whoDid(cmRec.closed_by)) : ''}` : ' · مفتوح'}</p>
       <div class="grid">
         <div class="field"><label>عدد التقارير</label><div><b>${live.length}</b></div></div>
         <div class="field"><label>معتمدة</label><div><b>${live.length - unconf}</b></div></div>
         <div class="field"><label>لسه غير معتمدة</label><div><b style="color:${unconf ? '#b8860b' : '#12805c'}">${unconf}</b></div></div>
-        <div class="field"><label>الحالة</label><div><b>${closed ? 'مقفول (أرشيف)' : 'مفتوح'}</b></div></div>
+        <div class="field"><label>الحالة</label><div><b>${closed ? 'مقفول (أرشيف)' : 'مفتوح'}</b></div>${cmRec && cmRec.closed_at ? `<div class="hint" style="margin-top:2px">${esc(whoDid(cmRec.closed_by || ''))} · ${fmtDate(String(cmRec.closed_at).slice(0, 10))}</div>` : ''}</div></div>
       </div>
       ${unconf && !closed ? '<p class="hint" style="margin-top:8px">فيه تقارير لسه متعتمدتش. الأفضل تتراجع قبل الإقفال، لكن الإقفال مش هيمنعك.</p>' : ''}
     </div>
@@ -3586,11 +3592,19 @@ function renderClose() {
   if ($('#clAll')) $('#clAll').onclick = () => { S.stmFrom = ''; S.stmTo = ''; renderStatements(m); };
   if ($('#clCsv')) $('#clCsv').onclick = () => { const pool = live.filter(r => r.status !== 'rejected'); if (!pool.length) return toast('مفيش تقارير'); exportContractorsXlsx(pool, 'شهر ' + monthLabel(m), `contractors-${m}.xlsx`); toast('نزل إكسل كل المقاولين'); };
   if ($('#clClose')) $('#clClose').onclick = () => {
+    const notDone = live.filter(r => r.status !== 'confirmed');
+    if (notDone.length) {
+      modal(`<h3>مش هينفع نقفل ${monthLabel(m)}</h3>
+        <p class="hint">فيه ${notDone.length} تقرير في الشهر لسه مش معتمد. زي التقفيل اليومي: لازم كل تقارير الشهر تتعتمد الأول.</p>
+        <div class="field" style="max-height:220px;overflow:auto">${notDone.slice(0, 20).map(r => `<div class="rep" style="padding:6px"><div class="seq">#${fmtSeq(r.seq)}</div><div class="body"><div class="t">${esc((r.contractors || []).map(c => c.name).filter(Boolean).join(' · ') || 'بدون مقاول')} ${statusBadge(r.status, r)}</div><div class="m">${fmtDate(r.date)} · ${shiftLabel(r)}</div></div></div>`).join('')}</div>
+        <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+      return;
+    }
     modal(`<h3>إقفال ${monthLabel(m)}؟</h3><p>التقارير (${live.length}) هتختفي من قوايم الموظفين والتشغيل والحسابات. البيانات محفوظة وتقدر ترجعها من المسؤول.</p>
       <div class="acts"><button class="btn small gold" id="clYes">أيوه، اقفل</button><button class="btn small ghost" onclick="__closeModal()">لأ</button></div>`);
-    $('#clYes').onclick = async () => { try { await api.closeMonth(m); closeModal(); toast('اتقفل الشهر واتأرشف'); renderClose(); } catch (e) { toast(e.message || 'مشكلة'); } };
+    $('#clYes').onclick = async () => { try { await api.closeMonth(m); await api.refresh(); closeModal(); toast('اتقفل الشهر واتأرشف'); renderClose(); } catch (e) { toast(e.message || 'مشكلة'); } };
   };
-  if ($('#clReopen')) $('#clReopen').onclick = async () => { try { await api.reopenMonth(m); toast('اتفتح الشهر'); renderClose(); } catch (e) { toast(e.message); } };
+  if ($('#clReopen')) $('#clReopen').onclick = async () => { try { await api.reopenMonth(m); await api.refresh(); toast('اتفتح الشهر'); renderClose(); } catch (e) { toast(e.message); } };
   if ($('#clPurge')) $('#clPurge').onclick = async () => { try { const n = await api.purgeMonth(m, ($('#clWord').value || '').trim()); toast(`اتحذف ${n} تقرير نهائيًا`); renderClose(); } catch (e) { toast(e.message || 'مشكلة'); } };
 }
 
