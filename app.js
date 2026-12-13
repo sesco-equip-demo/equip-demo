@@ -689,8 +689,8 @@ function findDupGroups(reps) {
   for (const r of reps) {
     if (r.status === 'rejected') continue;
     for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
-      /* «بدون سائق»: نفس المعدة في نفس اليوم بتتحسب تكرار حتى لو الوردية مختلفة (مفيش ساعات بتتقسم على ورديتين) */
-      const bk = [r.date, normName(c.name || ''), noDrvOf(x) ? 'nd' : ('reg|' + r.shift)].join('|');
+      /* التكرار = نفس المقاول + نفس المعدة + نفس اليوم + نفس الوردية. اختلاف الوردية مش تكرار خالص */
+      const bk = [r.date, r.shift, normName(c.name || ''), noDrvOf(x) ? 'nd' : 'reg'].join('|');
       if (!buckets.has(bk)) buckets.set(bk, []);
       buckets.get(bk).push({ r, cname: c.name, eq: eqName(x).trim(), codeKey: nzCode(x.code).toLowerCase(), nameKey: eqKey(eqName(x)), eqId: x.eqId || '', work: +rowCalc(x, c.name).work || 0 });
     }
@@ -814,7 +814,7 @@ function renderDupInList() {
       const returned = g.some(z => z.r.status === 'dup_returned');
       const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
       return `<div class="card"><h2>${esc(g[0].eq)} · ${fmtDate(g[0].r.date)} · ${shiftLabel(g[0].r)} · ${esc(g[0].r.place || '')}</h2>
-        <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة${(() => { const sh = new Set(g.map(z => z.r.shift)); return sh.size > 1 ? ' · <b style="color:#b45309">وردية مختلفة في نفس اليوم — راجعها</b>' : ''; })()}</p>
+        <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة</p>
         ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status, z.r)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد التقرير</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div></div>`).join('')}
         <button class="btn small" data-dupret="${g.map(z => z.r.id).join(',')}" ${returned ? 'disabled' : ''} style="width:100%;margin-top:6px">${returned ? 'اترجعت للموظف ✓ مستني اختياره' : 'رجّع المجموعة للموظف يختار الصحيح'}</button>
       </div>`; }).join('') : '<div class="card"><div class="empty">مفيش تقارير مكررة هنا. 👌</div></div>'}
@@ -895,6 +895,17 @@ function renderDupResolve(rid) {
 }
 
 /* ================= تاب «التقارير المكررة» عند الموظف ================= */
+/* اسم صاحب الحركة للعرض — مفيش إيميلات في الشاشات */
+function actorName(u, r) {
+  const s2 = String(u || '').trim();
+  if (!s2) return '—';
+  if (s2.includes('@')) {
+    const who = (r && r.rev && r.rev.resolved === 'ops_edit') ? 'إدارة التشغيل' : 'الموظف';
+    const nm = r && r.employee && r.employee.name ? r.employee.name : '';
+    return nm ? who + ' — ' + nm : who;
+  }
+  return s2;
+}
 function renderEmpDups() {
   const mine = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled'
     && (r.status === 'draft' || r.status === 'submitted' || r.status === 'dup_returned' || r.status === 'rejected'));
@@ -1428,7 +1439,7 @@ function statusBadge(s, r) {
   if (s === 'confirmed') return '<span class="badge conf">معتمد</span>';
   if (s === 'canceled') return '<span class="badge canc">ملغي</span>';
   if (s === 'rejected') return '<span class="badge" style="background:#fff7e6;color:#92400e">راجع من التشغيل — محتاج تعديل</span>';
-  if (s === 'dup_returned') return '<span class="badge" style="background:#fff4e0;color:#b8860b">مُرجعة للتكرار</span>';
+  if (s === 'dup_returned') return '<span class="badge" style="background:#fff4e0;color:#b8860b">مرشحة للتكرار</span>';
   return '<span class="badge sub">بانتظار الاعتماد</span>';
 }
 const STATUS_ORDER = { submitted: 0, dup_returned: 1, rejected: 2, confirmed: 3, canceled: 4 };
@@ -2368,7 +2379,7 @@ function openReport(id) {
     ${money}
     ${r.notes ? `<p class="hint">ملاحظات: ${esc(r.notes)}</p>` : ''}
     ${r.status === 'rejected' ? `<p style="color:#92400e"><b>راجع من التشغيل — محتاج تعديل:</b> ${esc(r.rejectReason || '—')}</p>` : ''}
-    ${r.rev && r.rev.stage === 'done' ? `<p class="hint" style="color:#166534"><b>خلصت دورة المراجعة:</b> ${r.rev.resolved === 'ops_edit' ? 'التشغيل عدّله' : 'الموظف عدّله'}${r.rev.resolvedBy ? ' · ' + esc(r.rev.resolvedBy) : ''}${r.rev.resolvedAt ? ' · ' + fmtDate(String(r.rev.resolvedAt).slice(0, 10)) : ''}${r.rev.reason ? ' · سبب الإلغاء الأصلي: ' + esc(r.rev.reason) : ''}</p>` : ''}
+    ${r.rev && r.rev.stage === 'done' ? `<p class="hint" style="color:#166534"><b>خلصت دورة المراجعة:</b> ${r.rev.resolved === 'ops_edit' ? 'التشغيل عدّله' : 'الموظف عدّله'}${r.rev.resolvedBy ? ' · ' + esc(actorName(r.rev.resolvedBy, r)) : ''}${r.rev.resolvedAt ? ' · ' + fmtDate(String(r.rev.resolvedAt).slice(0, 10)) : ''}${r.rev.reason ? ' · سبب الإلغاء الأصلي: ' + esc(r.rev.reason) : ''}</p>` : ''}
     <div class="acts" style="margin-top:12px;flex-wrap:wrap">${actions.join('')}</div>`, 'wide');
   $('#mPrint').onclick = () => { closeModal(); printReport(r); };
   if ($('#mXls')) $('#mXls').onclick = () => { exportContractorsXlsx([r], 'تقرير رقم ' + fmtSeq(r.seq), `report-${fmtSeq(r.seq)}-contractors.xlsx`); toast('نزل ملف إكسل التقرير'); };
@@ -3828,7 +3839,7 @@ function revWhy(r) {
   const st = revStageOf(r), dt = (x) => x ? fmtDate(String(x).slice(0, 10)) : '';
   if (st === 'ops') return `<div class="m" style="color:#92400e"><b>سبب الإلغاء من الحسابات:</b> ${esc((r.rev && r.rev.reason) || (r.del && r.del.note) || '—')}${r.rev && r.rev.by ? ` · ${esc(r.rev.by)}${r.rev.at ? ' · ' + dt(r.rev.at) : ''}` : ''}</div>`;
   if (st === 'employee') return `<div class="m" style="color:#3730a3"><b>محتاجين من الموظف:</b> ${esc(r.rejectReason || '—')}${r.rev && r.rev.returnedBy ? ` · ${esc(r.rev.returnedBy)}${r.rev.returnedAt ? ' · ' + dt(r.rev.returnedAt) : ''}` : ''}</div>`;
-  if (st === 'done') return `<div class="m" style="color:#166534"><b>خلصت المراجعة:</b> ${r.rev && r.rev.resolved === 'ops_edit' ? 'التشغيل عدّل التقرير' : 'الموظف عدّل التقرير'} · ${esc((r.rev && r.rev.resolvedBy) || '—')}${r.rev && r.rev.resolvedAt ? ' · ' + dt(r.rev.resolvedAt) : ''} · <span style="color:#475569">نسخة وصلت للحسابات والتشغيل</span></div>
+  if (st === 'done') return `<div class="m" style="color:#166534"><b>خلصت المراجعة:</b> ${r.rev && r.rev.resolved === 'ops_edit' ? 'التشغيل عدّل التقرير' : 'الموظف عدّل التقرير'} · ${esc(actorName((r.rev && r.rev.resolvedBy) || '', r))}${r.rev && r.rev.resolvedAt ? ' · ' + dt(r.rev.resolvedAt) : ''} · <span style="color:#475569">نسخة وصلت للحسابات والتشغيل</span></div>
     ${r.rev && r.rev.reason ? `<div class="m">سبب الإلغاء الأصلي: ${esc(r.rev.reason)}</div>` : ''}`;
   const d = r.del || {};
   return `<div class="m">${d.by || d.at ? `اتلغى${d.by ? ' بواسطة ' + esc(d.by) : ''}${d.at ? ' يوم ' + dt(d.at) : ''}${d.reason === 'duplicate' ? ' (تقرير مكرر)' : ''}` : 'مين لغاه: غير مسجل'}</div>`;
