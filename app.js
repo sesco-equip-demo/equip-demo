@@ -1083,7 +1083,7 @@ function equipmentCard(r, ci, ri) {
         ${r.eqId && eqOf(r.eqId) ? `<div class="hint" style="grid-column:1/-1">المعدة: <b>${esc(r.type)}</b> · ${esc(r.model || '')}</div>` : `<div class="field"><label>المعدة</label><input data-k="c.${ci}.r.${ri}.type" list="dlTy${ci}" autocomplete="off" value="${esc(r.type)}" placeholder="مثال: حفار كوماتسو 200"><datalist id="dlTy${ci}">${sgTypes(ci)}</datalist></div>
       `}
         <div class="field"><label>كود المعدة</label><input data-k="c.${ci}.r.${ri}.code" list="dlCd${ci}" autocomplete="off" value="${esc(r.code)}" placeholder="مثال: 10"><datalist id="dlCd${ci}">${sgCodes(ci)}</datalist></div>
-        <div class="field" style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;background:#fff8e6;border:1px solid #f0c36d;border-radius:12px;padding:10px"><input type="checkbox" data-k="c.${ci}.r.${ri}.noDriver" ${r.noDriver ? 'checked' : ''} style="width:20px;height:20px;flex:0 0 auto;margin:0"> <span>انتظار بدون سائق — المعدة ماشتغلتش: بتتحسب بسعر «بدون سائق» مبلغ مقطوع مرة واحدة من غير أي ساعات</span></label></div>
+        <div class="field" style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;background:#fff8e6;border:1px solid #f0c36d;border-radius:12px;padding:10px"><input type="checkbox" data-k="c.${ci}.r.${ri}.noDriver" ${r.noDriver ? 'checked' : ''} style="width:20px;height:20px;flex:0 0 auto;margin:0"> <span>انتظار بدون سائق — المعدة ماشتغلتش: بتتحسب بسعر «بدون سائق» مبلغ مقطوع مرة واحدة من غير أي ساعات، وبتنزل في كشف حساب المقاول والتقفيل زي أي تقرير ومكتوب عليها «بدون سائق»</span></label></div>
         ${r.noDriver ? '' : `
         <div class="field"><label>بداية التشغيل</label><input data-k="c.${ci}.r.${ri}.start" value="${esc(r.start)}" placeholder="مثال: ٨ ص"></div>
         <div class="field"><label>نهاية التشغيل</label><input data-k="c.${ci}.r.${ri}.end" value="${esc(r.end)}" placeholder="مثال: ٧ م"></div>
@@ -1953,7 +1953,7 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
       const nd = entries.filter(e => noDrvOf(e.x));
       if (nd.length) buildOne(name, (subtitle ? subtitle + ' · ' : '') + 'معدات بدون سائق', nd, true);
     } else {
-      const es = (opts && opts.skipND) ? entries.filter(e => !noDrvOf(e.x)) : entries;
+      const es = entries.filter(e => !(noDrvOf(e.x) && e.x.ndClosed));
       if (es.length) buildOne(name, subtitle, es, false);
     }
   }
@@ -2026,7 +2026,7 @@ function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
   add(10, []);
   add(32, heads.map((h, i) => ({ c: i, s: XS.hd, v: h })));
   const byMonth = new Map();
-  for (const e of entries) { const m = monthOf(e.r) || '—'; if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(e); }
+  for (const e of entries) { const m = String(e.r.date || '') || '—'; if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(e); }
   const months = [...byMonth.keys()].sort();
   let zebra = 0;
   const dataCells = (e, z) => {
@@ -2035,7 +2035,7 @@ function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
     const tS = z ? XS.txZ : XS.tx, nS = z ? XS.n2Z : XS.n2, mS = z ? XS.mnZ : XS.mn;
     const cells = [
       { c: 0, s: tS, v: fmtSeq(r.seq) + (r.status !== 'confirmed' ? ' *' : '') },
-      { c: 1, s: tS, v: xlEq(eqName(x)) + '\u200f' },
+      { c: 1, s: tS, v: xlEq(eqName(x)) + (noDrvOf(x) ? ' · بدون سائق' : '') + '\u200f' },
       { c: 2, s: tS, v: String(r.place || '—').trim() || '—' },
       { c: 3, s: tS, v: xlCode(x.code) },
       { c: 4, s: nS, v: xlR2(cc.work) },
@@ -2057,13 +2057,13 @@ function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
     const list = byMonth.get(m);
     if (!flat) {
       const gr = rows.length + 1;
-      add(26, [{ c: 0, s: XS.grp, v: 'شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)) }].concat(blank(XS.grp, 1)));
+      add(26, [{ c: 0, s: XS.grp, v: 'يوم ' + (m === '—' ? 'بدون تاريخ' : fmtDate(m)) }].concat(blank(XS.grp, 1)));
       mergeRow(gr, 0);
     }
     for (const e of list) add(34, dataCells(e, (zebra++ % 2) ? 1 : 0));
     if (!flat) {
       const sub = rows.length + 1;
-      add(30, totalCells('إجمالي شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)), xlTotals(list, ctName)));
+      add(30, totalCells('إجمالي يوم ' + (m === '—' ? 'بدون تاريخ' : fmtDate(m)), xlTotals(list, ctName)));
       merges.push(`A${sub}:D${sub}`);
     }
   }
@@ -2086,7 +2086,7 @@ function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
 /* شيت ملخص: صف لكل شهر + الإجمالي */
 function xlSummaryModel(title, lines) {
   const money = seesMoney();
-  const heads = money ? ['الشهر', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار', 'المستحق'] : ['الشهر', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار'];
+  const heads = money ? ['اليوم', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار', 'المستحق'] : ['اليوم', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار'];
   const widths = money ? [22, 14, 14, 14, 16] : [22, 14, 14, 14];
   const nCols = heads.length, lastCol = _xCol(nCols - 1);
   const rows = [], merges = [];
@@ -2115,13 +2115,14 @@ function xlSummaryModel(title, lines) {
 }
 
 function xlMonthLines(entries, ctName) {
-  const byMonth = new Map();
-  for (const e of entries) { const m = monthOf(e.r) || '—'; if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(e); }
-  return [...byMonth.keys()].sort().map(m => {
-    const list = byMonth.get(m), t = xlTotals(list, ctName);
-    return { label: m === '—' ? 'بدون تاريخ' : monthLabel(m), count: new Set(list.map(e => e.r.seq)).size, work: t.work, wait: t.wait, money: t.money };
+  const byDay = new Map();
+  for (const e of entries) { const d = String(e.r.date || '') || '—'; if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(e); }
+  return [...byDay.keys()].sort().map(d => {
+    const list = byDay.get(d), t = xlTotals(list, ctName);
+    return { label: d === '—' ? 'بدون تاريخ' : fmtDate(d), count: new Set(list.map(e => e.r.seq)).size, work: t.work, wait: t.wait, money: t.money };
   });
 }
+const xlDaySheetName = (d) => d === '—' ? 'بدون تاريخ' : String(d).split('-').reverse().join('-');
 
 function xlSafeSheets(defs) {
   const used = new Set();
@@ -2174,7 +2175,7 @@ async function renderExcel() {
   view.innerHTML = `
     <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
       <div><h2 style="margin:0">إكسل <span class="pill" style="margin-inline-start:6px">${rows.length}</span></h2>
-      <p class="hint" style="margin:2px 0 0">كل المقاولين اللي دخلوا السيستم من أول يوم · ${withData} عندهم تقارير · اضغط على أي مقاول تشوف كل تقاريره من البداية</p></div>
+      <p class="hint" style="margin:2px 0 0">كل المقاولين اللي دخلوا السيستم من أول يوم · ${withData} عندهم تقارير · اضغط على أي مقاول تشوف كل تقاريره من البداية · التحميل شيت لكل يوم</p></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn gold small" id="xlAll">ملف واحد فيه كل المقاولين</button>
         <button class="btn ghost small" id="xlRefresh">تحديث</button>
@@ -2203,7 +2204,7 @@ async function renderExcel() {
         xlMonthLines(entries, n).forEach(l => monthLines.push({ label: n + ' · ' + l.label, count: l.count, work: l.work, wait: l.wait, money: l.money }));
       }
       if (!defs.length) { toast('مفيش تقارير تتنزّل'); return; }
-      defs.push({ name: 'الإجمالي الشهري', model: xlSummaryModel('إجمالي كل المقاولين شهر بشهر', monthLines) });
+      defs.push({ name: 'الإجمالي اليومي', model: xlSummaryModel('إجمالي كل المقاولين يوم بيوم', monthLines) });
       await xlDownload(`كل-المقاولين-${todayISO()}.xlsx`, defs);
       toast('نزل ملف إكسل فيه شيت لكل مقاول');
     } catch (e) { toast(e.message || 'حصل خطأ في التنزيل'); }
@@ -2242,10 +2243,10 @@ async function renderExcelCt(name) {
     try {
       await ensureExcelData(true);
       const entries = xlEntriesFor(S.xl.reports, name);
-      const defs = [{ name: 'الإجمالي', model: xlSummaryModel('إجمالي شهر بشهر · ' + name, xlMonthLines(entries, name)) }];
+      const defs = [{ name: 'الإجمالي', model: xlSummaryModel('إجمالي يوم بيوم · ' + name, xlMonthLines(entries, name)) }];
       const byM = new Map();
-      for (const e of entries) { const m = monthOf(e.r) || '—'; if (!byM.has(m)) byM.set(m, []); byM.get(m).push(e); }
-      for (const m of [...byM.keys()].sort()) defs.push({ name: m === '—' ? 'بدون تاريخ' : monthLabel(m), model: xlSheetModel(name, byM.get(m), 'كشف مقاول: ' + name, 'شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)), 'إجمالي شهر ' + (m === '—' ? 'بدون تاريخ' : monthLabel(m)), { flat: true }) });
+      for (const e of entries) { const m = String(e.r.date || '') || '—'; if (!byM.has(m)) byM.set(m, []); byM.get(m).push(e); }
+      for (const m of [...byM.keys()].sort()) defs.push({ name: xlDaySheetName(m), model: xlSheetModel(name, byM.get(m), 'كشف مقاول: ' + name, 'يوم ' + (m === '—' ? 'بدون تاريخ' : fmtDate(m)), 'إجمالي يوم ' + (m === '—' ? 'بدون تاريخ' : fmtDate(m)), { flat: true }) });
       await xlDownload(`مقاول-${name}-${todayISO()}.xlsx`, defs);
       toast('نزل شيت إكسل ' + name);
     } catch (e) { toast(e.message || 'حصل خطأ في التنزيل'); }
@@ -2860,11 +2861,13 @@ function statementsIn(reps, opts) {
     const st = by.get(ck);
     if (r.status !== 'confirmed') st.unconfirmed++;
     for (const x of (c.rows || [])) {
-      if (opts && opts.skipND && noDrvOf(x)) { st.ndSkipped = (st.ndSkipped || 0) + 1; continue; }
-      if (opts && opts.onlyND && !noDrvOf(x)) continue;
+      const ndRow = noDrvOf(x);
+      if (opts && opts.onlyND) { if (!ndRow) continue; }
+      else if (ndRow && x.ndClosed) continue; /* اتحسب قبل كده في تقفيل «بدون سائق» منفصل */
       const cc = rowCalc(x, c.name);
       if (cc.work > 0 && !num(cc.rate.work)) st.unpriced = (st.unpriced || 0) + 1;
-      const row = { date: r.date, seq: r.seq, status: r.status, type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, rateW: num(cc.rate.work), rateWt: cc.waitRate, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
+      const row = { date: r.date, seq: r.seq, status: r.status, nd: noDrvOf(x), type: eqName(x), place: (r.place || '').trim(), code: x.code, work: cc.work, wait: cc.wait, discH: cc.discH, rateW: num(cc.rate.work), rateWt: cc.waitRate, gross: cc.money + cc.discCash, discCash: cc.discCash, net: cc.money };
+      if (row.nd) st.ndIncluded = (st.ndIncluded || 0) + 1;
       st.rows.push(row); st.work += row.work; st.wait += row.wait; st.discH += row.discH; st.gross += row.gross; st.discCash += row.discCash; st.net += row.net;
     }
   }
@@ -2880,10 +2883,10 @@ function statementSheet(st, label, meta) {
     <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
       <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
     <table class="stm"><thead><tr>${['التاريخ', 'تقرير', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(r.rateW)}</td><td>${fmt(r.rateWt)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
+    <tbody>${st.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${fmtSeq(r.seq)}${r.status !== 'confirmed' ? '*' : ''}</td><td>${esc(r.type)}${r.nd ? ' <b>· بدون سائق</b>' : ''}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${fmt(r.rateW)}</td><td>${fmt(r.rateWt)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="5">الإجمالي</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>—</td><td>—</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
     ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
-    ${st.ndSkipped ? `<div class="notes">ℹ ${st.ndSkipped} معدة انتظار بدون سائق مش داخلة في الكشف ده — بتتقفل وتتسوّى من تاب «التقارير بدون سائق».</div>` : ''}
+    ${st.ndIncluded ? `<div class="notes">ℹ ${st.ndIncluded} تقرير بدون سائق داخل الكشف ده ومحسوب ضمن الإجمالي، ومكتوب عليه «بدون سائق».</div>` : ''}
     ${st.unconfirmed ? `<div class="notes">* تقارير لسه غير معتمدة (${st.unconfirmed}). الكشف مبدئي لحد اعتمادها.</div>` : ''}
     <div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>
   </section>`;
@@ -3221,7 +3224,7 @@ function renderClose() {
   const unconf = live.filter(r => r.status !== 'confirmed').length;
   const sts = statementsFor(m);
   const closingsM = (S.weeks == null ? [] : (S.closings || [])).map(cl => ({ ...cl, list: reps.filter(r => r.closing && +r.closing.id === cl.id) })).filter(cl => cl.list.length);
-  const clNetOf = (cl) => { const stt = statementsIn(cl.list, cl.kind === 'nd' ? { onlyND: true } : { skipND: true }).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
+  const clNetOf = (cl) => { const stt = statementsIn(cl.list, cl.kind === 'nd' ? { onlyND: true } : undefined).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
   const clLine = (cl) => `<div class="rep" data-clm="${cl.id}" style="margin-inline-start:16px;background:var(--bg)"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} · كشف مقفول ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(clNetOf(cl))} ج</div></div><span style="color:var(--muted)">‹</span></div>`;
   const stmQ = normName(S.stmQuery || '');
   const shownSts = sts.filter(st => !stmQ || normName(st.name).includes(stmQ));
@@ -3298,7 +3301,7 @@ async function renderWeeklyInner() {
     await ensureWeeks();
     if (S.tab !== 'weekly') return;
   }
-  const reps = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled');
+  const reps = (S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled' && r.status !== 'rejected');
   const byWk = new Map();
   for (const r of reps) {
     if (r.closing && r.closing.id) continue;
@@ -3336,7 +3339,7 @@ async function renderWeeklyInner() {
         ${cts.map(nm => `<div class="rep" data-wkct="${esc(nm)}"><div class="seq">${ctCnt.get(ctKey(nm)).n}</div><div class="body"><div class="t">${esc(nm)}</div><div class="m">${ctCnt.get(ctKey(nm)).n} تقرير</div></div><span style="color:var(--muted)">‹</span></div>`).join('') || '<div class="empty">مفيش تقارير في الأسبوع ده.</div>'}
       </div>`;
     $('#wkBack').onclick = () => { S.wkSel = null; S.wkCt = null; render(); window.scrollTo(0, 0); };
-    $('#wkXlsAll').onclick = () => { exportContractorsXlsx(cur.list, `أسبوع ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}`, `week-${cur.start}.xlsx`, { skipND: true }); toast('نزل إكسل كل مقاولين الأسبوع'); };
+    $('#wkXlsAll').onclick = () => { exportContractorsXlsx(cur.list, `أسبوع ${fmtDate(cur.start)} لـ ${fmtDate(cur.end)}`, `week-${cur.start}.xlsx`); toast('نزل إكسل كل مقاولين الأسبوع'); };
     $$('[data-wkct]').forEach(n => n.onclick = () => { S.wkCt = n.dataset.wkct; render(); window.scrollTo(0, 0); });
     const wc = $('#wkClose');
     if (wc) wc.onclick = () => {
@@ -3375,7 +3378,7 @@ async function renderWeeklyInner() {
     const pv = ctMap.get(ctKey(S.wkPrev));
     if (pv) {
       const one = onlyCt(open, pv.name);
-      const sts = statementsIn(one, { skipND: true }).filter(st => ctKey(st.name) === ctKey(pv.name));
+      const sts = statementsIn(one).filter(st => ctKey(st.name) === ctKey(pv.name));
       const st0 = sts[0];
       const lbl = `من ${fmtDate(pv.min)} لـ ${fmtDate(pv.max)}`;
       view.innerHTML = `
@@ -3388,10 +3391,10 @@ async function renderWeeklyInner() {
           <button class="btn small gold" id="wpClose" ${pv.unconf || !canCl ? 'disabled' : ''}>قفّل الكشف (أسبوعي)</button>
           ${readyMonthly(pv) ? `<button class="btn small gold" id="wpCloseM" style="background:#075985;border-color:#075985" ${pv.unconf || !canCl ? 'disabled' : ''}>قفّل تقفيل شهري</button>` : ''}
         </div>
-        ${sts.length ? sts.map(st => statementSheet(st, lbl)).join('') : '<div class="card"><div class="empty">مفيش تقارير مفتوحة للمقاول ده.</div></div>'}`;
+        ${sts.length ? sts.map(st => statementPages(st, lbl)).join('') : '<div class="card"><div class="empty">مفيش تقارير مفتوحة للمقاول ده.</div></div>'}`;
       $('#wpBack').onclick = () => { S.wkPrev = null; render(); };
       $('#wpPrint').onclick = () => { const t = document.title; document.title = `statement-${pv.name}`; window.print(); document.title = t; };
-      $('#wpXls').onclick = () => { if (!one.length) return toast('مفيش تقارير'); exportContractorsXlsx(one, `${pv.name} · ${lbl}`, `statement-${pv.name}.xlsx`, { skipND: true }); toast('نزل إكسل ' + pv.name); };
+      $('#wpXls').onclick = () => { if (!one.length) return toast('مفيش تقارير'); exportContractorsXlsx(one, `${pv.name} · ${lbl}`, `statement-${pv.name}.xlsx`); toast('نزل إكسل ' + pv.name); };
       const wc = $('#wpClose');
       if (wc) wc.onclick = () => {
         confirmBox(`قفل كشف «${pv.name}» (تقفيل أسبوعي)؟ هيشمل ${pv.count} تقرير من ${fmtDate(pv.min)} لـ ${fmtDate(pv.max)}. الكشف والإكسل هيجهزوا على طول في «التقارير المنتهية»، وتقدر تعيد فتح القفل في أي وقت قبل تقفيل الشهر.`).then(async (ok) => {
@@ -3658,7 +3661,7 @@ function renderNDReports() {
     const cts = Array.from(by.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     view.innerHTML = `
       <div class="card"><h2><span class="n">${open.length}</span> التقارير بدون سائق</h2>
-        <p class="hint" style="margin:-4px 0 0">بنود «الانتظار بدون سائق» من التقارير المعتمدة بتتجمع هنا تلقائيًا عشان تتسوّى لوحدها. التقفيل العادي (أسبوعي/شهري) بيحسب المعدات العادية بس ومش بيشمل البنود دي — يعني مفيش بند بيتحاسب مرتين. دوس على المقاول، اختار الشهر، واطبع أو صدّر إكسل أو قفّل الكشف.</p></div>
+        <p class="hint" style="margin:-4px 0 0">«تقرير بدون سائق» بيتحسب في كشف حساب المقاول والتقفيل زي أي تقرير، ومكتوب عليه «بدون سائق» في الكشف. التاب ده بيوريك بنود «بدون سائق» اللي لسه مفتوحة، ولو قفلت بند من هنا بيتشال من الكشف العادي عشان ميتحاسبش مرتين. دوس على المقاول، اختار الشهر، واطبع أو صدّر إكسل أو قفّل الكشف.</p></div>
       ${cts.length ? cts.map(x => { const tot = x.rows.reduce((a, e) => a + e.money, 0); return `<div class="rep" data-ndrct="${esc(x.name)}" style="cursor:pointer"><div class="seq">${x.rows.length}</div><div class="body"><div class="t">${esc(x.name)}</div><div class="m">${x.rows.length} معدة بدون سائق مفتوحة · المستحق ${fmt(Math.round(tot))} ج</div></div><span style="color:var(--muted)">‹</span></div>`; }).join('') : '<div class="card"><div class="empty">مفيش بنود بدون سائق مفتوحة دلوقتي. أول ما تقرير فيه «انتظار بدون سائق» يتعتمد هيظهر هنا تلقائيًا.</div></div>'}`;
     $$('[data-ndrct]').forEach(n => n.onclick = () => { S.ndrCt = n.dataset.ndrct; render(); window.scrollTo(0, 0); });
     return;
@@ -3880,7 +3883,7 @@ async function renderClosedStatementsInner() {
       </div>
       <div class="field" style="margin:0"><label>شهر معيّن</label><input type="month" id="clMonthPick" value="${esc(S.clMonth || shiftDayISO().slice(0, 7))}"></div>
     </div>`;
-  const netOf = (cl) => { const stt = statementsIn(cl.list, cl.kind === 'nd' ? { onlyND: true } : { skipND: true }).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
+  const netOf = (cl) => { const stt = statementsIn(cl.list, cl.kind === 'nd' ? { onlyND: true } : undefined).find(s => normName(s.name) === normName(cl.contractor)); return stt ? Math.round(stt.net) : 0; };
   const clCard = (cl) => `<div class="rep" data-cl="${cl.id}"><div class="seq">${cl.list.length}</div><div class="body"><div class="t">${clNo(cl)} <span class="badge" style="background:#e0f2fe;color:#075985">${cl.kind === 'nd' ? 'تقفيل بدون سائق' : cl.kind === 'monthly' ? 'تقفيل شهري' : 'تقفيل أسبوعي'}</span> ${cl.paid_at ? '<span class="badge conf">مدفوع ✓</span>' : '<span class="badge">غير مدفوع</span>'}</div><div class="m">من ${fmtDate(cl.from_date)} لـ ${fmtDate(cl.to_date)} · ${cl.list.length} تقرير · المستحق ${fmt(netOf(cl))} ج · اتقفل ${fmtDate(String(cl.closed_at || '').slice(0, 10))}</div></div><span style="color:var(--muted)">‹</span></div>`;
   if (S.closedCt) {
     const nm = S.closedCt;
@@ -3950,7 +3953,7 @@ function renderCtPeriod(cfg) {
   $('#ctGo').onclick = () => { S[cfg.key + 'From'] = $('#ctFrom').value; S[cfg.key + 'To'] = $('#ctTo').value; render(); };
   const meta = cfg.closing ? { no: clNo(cfg.closing), kind: cfg.closing.kind || null, paid: !!cfg.closing.paid_at, paidAt: cfg.closing.paid_at, paidBy: cfg.closing.paid_by } : null;
   const xlbl = meta ? `${meta.no} · ${cfg.name} · ${lbl}` : `${cfg.name} · ${lbl}`;
-  $('#ctXls').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); exportContractorsXlsx(one, xlbl, meta ? `closing-${meta.no}-${cfg.name}.xlsx` : `contractor-${cfg.name}-${from || 'all'}-${to || 'all'}.xlsx`, meta ? (meta.kind === 'nd' ? { ndOnly: true } : { skipND: true }) : undefined); toast('نزل إكسل ' + cfg.name); };
+  $('#ctXls').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); exportContractorsXlsx(one, xlbl, meta ? `closing-${meta.no}-${cfg.name}.xlsx` : `contractor-${cfg.name}-${from || 'all'}-${to || 'all'}.xlsx`, meta && meta.kind === 'nd' ? { ndOnly: true } : undefined); toast('نزل إكسل ' + cfg.name); };
   $('#ctPrint').onclick = () => { const one = onlyCt(shown, cfg.name); if (!one.length) return toast('مفيش تقارير في الفترة دي'); printSheets(one, xlbl, meta); };
   if (cfg.closing) {
     const cl = cfg.closing;
@@ -3970,18 +3973,58 @@ function renderCtPeriod(cfg) {
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
 }
 
+/* كشف الحساب للطباعة: صفحة لكل تقرير + صفحة ملخص في الآخر */
+function statementPages(st, label, meta) {
+  const bySeq = new Map();
+  for (const r of st.rows) { if (!bySeq.has(r.seq)) bySeq.set(r.seq, []); bySeq.get(r.seq).push(r); }
+  const seqs = [...bySeq.keys()];
+  const stHead = ['التاريخ', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'قبل الخصم', 'خصم نقدي', 'المستحق'];
+  const rowsHTML = (rows) => rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${esc(r.type)}${r.nd ? ' <b>· بدون سائق</b>' : ''}</td><td>${esc(r.place || '—')}</td><td>${esc(r.code)}</td><td>${fmt(r.work)}</td><td>${fmt(r.wait)}</td><td>${fmt(r.discH)}</td><td>${r.nd ? '—' : fmt(r.rateW)}</td><td>${fmt(r.rateWt)}</td><td>${fmt(Math.round(r.gross))}</td><td>${fmt(Math.round(r.discCash))}</td><td>${fmt(Math.round(r.net))}</td></tr>`).join('');
+  const sum = (rows) => rows.reduce((a, r) => ({ work: a.work + r.work, wait: a.wait + r.wait, discH: a.discH + r.discH, gross: a.gross + r.gross, discCash: a.discCash + r.discCash, net: a.net + r.net }), { work: 0, wait: 0, discH: 0, gross: 0, discCash: 0, net: 0 });
+  const foot = `<div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>`;
+  const pages = seqs.map((sq) => {
+    const rows = bySeq.get(sq), t = sum(rows);
+    const head = rows[0];
+    return `<section class="sheet">
+      ${printBrand()}
+      <div class="hdr"><div><h2>كشف حساب مقاول</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
+        <div class="meta"><div><b>التقرير:</b> ${fmtSeq(sq)}${head.status !== 'confirmed' ? ' *' : ''}</div><div><b>التاريخ:</b> ${fmtDate(head.date)}</div><div><b>مكان العمل:</b> ${esc(head.place || '—')}</div><div><b>الفترة:</b> ${esc(label)}</div></div></div>
+      <table class="stm"><thead><tr>${stHead.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rowsHTML(rows)}</tbody>
+      <tfoot><tr><td colspan="4">إجمالي التقرير</td><td>${fmt(t.work)}</td><td>${fmt(t.wait)}</td><td>${fmt(t.discH)}</td><td>—</td><td>—</td><td>${fmt(Math.round(t.gross))}</td><td>${fmt(Math.round(t.discCash))}</td><td>${fmt(Math.round(t.net))}</td></tr></tfoot></table>
+      <div class="notes">عدد المعدات في التقرير: ${rows.length}</div>
+      ${foot}
+    </section>`;
+  });
+  const perReport = seqs.map(sq => { const rows = bySeq.get(sq), t = sum(rows); return { sq, date: rows[0].date, status: rows[0].status, n: rows.length, ...t }; });
+  return `<section class="sheet sumsheet">
+    ${printBrand()}
+    <div class="hdr"><div><h2>ملخص كشف الحساب</h2><div style="font-size:10pt">${esc(st.name)}</div></div>
+      <div class="meta">${meta ? `<div><b>رقم القفل:</b> ${esc(meta.no)}</div>` : ''}<div><b>الفترة:</b> ${esc(label)}</div><div><b>عدد التقارير:</b> ${seqs.length}</div><div><b>حالة السداد:</b> ${meta ? (meta.paid ? 'مدفوع ✓' + (meta.paidAt ? ' ' + fmtDate(String(meta.paidAt).slice(0, 10)) : '') : 'غير مدفوع') : '—'}</div></div></div>
+    <div class="kv"><div><b>ساعات العمل:</b> ${fmt(st.work)}</div><div><b>ساعات الانتظار:</b> ${fmt(st.wait)}</div><div><b>خصم ساعات:</b> ${fmt(st.discH)}</div>
+      <div><b>المبلغ قبل الخصم:</b> ${fmt(Math.round(st.gross))} ج</div><div><b>خصم نقدي:</b> ${fmt(Math.round(st.discCash))} ج</div><div><b>المستحق:</b> ${fmt(Math.round(st.net))} ج</div></div>
+    <table class="sumt"><thead><tr>${['تقرير', 'التاريخ', 'عدد المعدات', 'ساعات العمل', 'انتظار', 'خصم ساعات', 'قبل الخصم', 'خصم نقدي', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${perReport.map(p => `<tr><td>${fmtSeq(p.sq)}${p.status !== 'confirmed' ? '*' : ''}</td><td>${fmtDate(p.date)}</td><td>${p.n}</td><td>${fmt(p.work)}</td><td>${fmt(p.wait)}</td><td>${fmt(p.discH)}</td><td>${fmt(Math.round(p.gross))}</td><td>${fmt(Math.round(p.discCash))}</td><td>${fmt(Math.round(p.net))}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="2">الإجمالي</td><td>${perReport.reduce((a, p) => a + p.n, 0)}</td><td>${fmt(st.work)}</td><td>${fmt(st.wait)}</td><td>${fmt(st.discH)}</td><td>${fmt(Math.round(st.gross))}</td><td>${fmt(Math.round(st.discCash))}</td><td>${fmt(Math.round(st.net))}</td></tr></tfoot></table>
+    ${st.unpriced ? `<div class="notes">⚠ ${st.unpriced} معدة بدون سعر مسجل (المبلغ صفر). سجّل سعرها في تبويب المعدات.</div>` : ''}
+    ${st.ndIncluded ? `<div class="notes">ℹ ${st.ndIncluded} تقرير بدون سائق داخل الكشف ده ومحسوب ضمن الإجمالي، ومكتوب عليه «بدون سائق».</div>` : ''}
+    ${st.unconfirmed ? `<div class="notes">* تقارير لسه غير معتمدة (${st.unconfirmed}). الكشف مبدئي لحد اعتمادها.</div>` : ''}
+    ${foot}
+  </section>` + pages.join('');
+}
+
 function printSheets(reps, label, meta) {
   const ndMode = !!(meta && meta.kind === 'nd');
-  const list = statementsIn(reps, ndMode ? { onlyND: true } : { skipND: true });
+  const list = statementsIn(reps, ndMode ? { onlyND: true } : {});
   view.innerHTML = `
     <div class="card noprint" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
-      <div><b>كشف مقاول — ${esc(label)}</b><div class="hint">مقاس A4 · كشف لكل مقاول (${list.length})</div></div>
+      <div><b>كشف مقاول — ${esc(label)}</b><div class="hint">مقاس A4 · كشف لكل مقاول (${list.length}) · صفحة ملخص أولاً وبعدها صفحة لكل تقرير</div></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn small gold" id="psPrint">طباعة</button>
         <button class="btn small ghost" id="psBack">رجوع</button>
       </div>
     </div>
-    ${list.length ? list.map(st => ndMode ? ndStatementSheet(st, label, meta) : statementSheet(st, label, meta)).join('') : '<div class="card"><div class="empty">مفيش تقارير.</div></div>'}`;
+    ${list.length ? list.map(st => ndMode ? ndStatementSheet(st, label, meta) : statementPages(st, label, meta)).join('') : '<div class="card"><div class="empty">مفيش تقارير.</div></div>'}`;
   $('#psPrint').onclick = () => { const t = document.title; document.title = meta ? `closing-${meta.no}` : 'contractor-statement'; window.print(); document.title = t; };
   $('#psBack').onclick = () => { render(); };
 }
