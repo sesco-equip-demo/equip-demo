@@ -4147,6 +4147,10 @@ function renderCanceled() {
   });
 }
 
+function lastMoveAt(r) {
+  const d = r.del || {}, rv = r.rev || {}, ra = r.reactivated || {};
+  return String(ra.at || rv.returnedAt || rv.resolvedAt || rv.at || d.at || r.updatedAt || r.date || '');
+}
 /* تاب «المراجعة»: طابور التشغيل + اللي مع الموظف + اللي خلص */
 function renderReview() {
   const money = seesMoney();
@@ -4165,13 +4169,42 @@ function renderReview() {
       <button class="btn small ghost" data-revreturn="${r.id}">أرجّعه للموظف</button>
       <button class="btn small danger" data-revdel="${r.id}">احذف التقرير</button>
     </div>` : '';
+  /* سجل الحركات: أي تقرير اتلغى أو اتعمله إعادة توجيه أو إعادة تفعيل */
+  const histAll = (S.reports || []).filter(r => r.del || r.rev || r.reactivated).map(r => ({ r, at: lastMoveAt(r) }))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const histDay = S.revHistDate || '';
+  const hist = (histDay ? histAll.filter(x => x.r.date === histDay) : histAll).slice(0, 60);
+  const moveLine = (r) => {
+    const d = r.del || {}, rv = r.rev || {}, ra = r.reactivated || {};
+    const dt = (x) => x ? fmtDate(String(x).slice(0, 10)) : '';
+    const parts = [];
+    if (ra.at) parts.push(`اتفعّل تاني${ra.by ? ' بواسطة ' + esc(actorName(ra.by, r)) : ''}${ra.at ? ' · ' + dt(ra.at) : ''}`);
+    if (rv.returnedAt) parts.push(`اتوجّه${rv.returnedBy ? ' بواسطة ' + esc(actorName(rv.returnedBy, r)) : ''} · ${dt(rv.returnedAt)}`);
+    if (rv.resolvedAt) parts.push(`خلصت المراجعة${rv.resolvedBy ? ' · ' + esc(actorName(rv.resolvedBy, r)) : ''} · ${dt(rv.resolvedAt)}`);
+    if (d.at) parts.push(`اتلغى${d.by ? ' بواسطة ' + esc(actorName(d.by, r)) : ''} · ${dt(d.at)}${d.reason === 'duplicate' ? ' (تقرير مكرر)' : ''}`);
+    const why = rv.reason || r.rejectReason || (d.reason === 'duplicate' ? 'تقرير مكرر' : '');
+    return `<div class="m">${parts.length ? 'آخر حركة: ' + parts[0] : 'مفيش حركة مسجلة'}${why ? ' · السبب: ' + esc(why) : ''}</div>`;
+  };
   view.innerHTML = `
     <div class="card"><h2>المراجعة <span class="pill" style="margin-inline-start:6px">${queue.length}</span></h2>
       <p class="hint" style="margin:-4px 0 0">التقارير اللي الحسابات لغتها ومستنية التشغيل: تعدّلها بنفسك، أو ترجّعها للموظف بسبب. أول ما الموظف يعدّل، التقرير يرجع معتمد على طول وتوصل نسخة للحسابات والتشغيل من غير اعتماد تاني. كل حركة متسجلة باسم صاحبها ووقتها.</p></div>
     ${queue.length ? queue.map(r => row(r, opsBtns(r))).join('') : `<div class="card"><div class="empty">مفيش تقارير مستنية مراجعتك. 👌</div></div>`}
     ${withEmp.length ? `<div class="card" style="padding:10px"><b>راجعة للموظف</b><div class="hint" style="margin:2px 0 0">الموظف بيشوفها في تاب «الملغي» عنده ويعدّلها، وأول ما يبعتها ترجع معتمدة على طول.</div></div>${withEmp.map(r => row(r)).join('')}` : ''}
-    ${done.length ? `<div class="card" style="padding:10px"><b>خلصت مراجعتها</b><div class="hint" style="margin:2px 0 0">اتعدّلت ورجعت معتمدة، ووصلت نسخة للحسابات والتشغيل.</div></div>${done.slice(0, 40).map(r => row(r)).join('')}` : ''}`;
+    ${done.length ? `<div class="card" style="padding:10px"><b>خلصت مراجعتها</b><div class="hint" style="margin:2px 0 0">اتعدّلت ورجعت معتمدة، ووصلت نسخة للحسابات والتشغيل.</div></div>${done.slice(0, 40).map(r => row(r)).join('')}` : ''}
+    <div class="card"><h2>ملغية ومعاد توجيهها <span class="pill" style="margin-inline-start:6px">${hist.length}</span></h2>
+      <p class="hint" style="margin:-4px 0 8px">آخر حركة على كل تقرير: مين لغاه أو وجّهه، السبب، والتاريخ — وحالته الحالية.</p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+        <input type="date" id="revHistDate" value="${esc(histDay)}" style="font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)">
+        ${histDay ? '<button class="btn small ghost" id="revHistAll">كل التواريخ</button>' : ''}
+      </div>
+      ${hist.length ? hist.map(x => `<div class="rep revrow" data-rep="${x.r.id}" style="cursor:pointer">
+        <div class="seq">#${fmtSeq(x.r.seq)}</div>
+        <div class="body">${revHead(x.r, money)}${moveLine(x.r)}</div>
+        <div class="rev-acts">${statusBadge(x.r.status, x.r)}</div>
+      </div>`).join('') : '<div class="empty">مفيش حركات في الفترة دي.</div>'}</div>`;
   $$('[data-rep]').forEach(n => n.onclick = (e) => { if (e.target.closest('button')) return; openReport(n.dataset.rep); });
+  const rhd = $('#revHistDate'); if (rhd) rhd.onchange = (e) => { S.revHistDate = e.target.value || ''; renderReview(); };
+  if ($('#revHistAll')) $('#revHistAll').onclick = () => { S.revHistDate = ''; renderReview(); };
   $$('[data-revedit]').forEach(n => n.onclick = () => startReviewEdit(n.dataset.revedit));
   $$('[data-revdel]').forEach(n => n.onclick = (e) => {
     e.stopPropagation();
