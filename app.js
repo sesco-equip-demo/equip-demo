@@ -3113,6 +3113,20 @@ function renderMine() {
   $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
   $$('[data-closeshift]').forEach(b => b.onclick = () => {
     const g = groups.find(x => x.key === b.dataset.closeshift); if (!g) return;
+    /* قبل التقفيل: لو فيه تقرير مكرر لسه متحلش في الوردية دي — إنذار وفتح تاب المكرر */
+    const ids = new Set(g.reps.map(r => r.id));
+    const dup = findDupGroups((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled' && (r.status === 'draft' || r.status === 'submitted' || r.status === 'dup_returned')))
+      .filter(grp => grp.filter(z => ids.has(z.r.id)).length >= 2);
+    if (dup.length) {
+      try { if (window.__sndAlert) window.__sndAlert(); } catch (e) {}
+      const list = dup.map(grp => `<div style="margin:6px 0"><b>${esc(grp[0].eq || '')}</b> · ${grp.map(z => '#' + fmtSeq(z.r.seq)).join(' · ')}</div>`).join('');
+      modal(`<h3>فيه تكرار لسه متحلش (${dup.length} مجموعة)</h3>
+        <p class="hint">مش هينفع تقفّل الوردية قبل ما تحل التكرار: افتح التقريرين، قارن، واعتمد الصح — الباقي هيتحذف تلقائي.</p>
+        <div class="field">${list}</div>
+        <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small gold" id="csDupGo">افتح التقارير المكررة</button></div>`);
+      $('#csDupGo').onclick = () => { closeModal(); S.tab = 'empdup'; renderChrome(); render(); window.scrollTo(0, 0); };
+      return;
+    }
     modal(`<h3>تقفيل الوردية</h3><p>${g.reps.length} تقرير (${fmtDate(g.date)} · ${shiftName(g.shift)}) هيتبعتوا للتشغيل، وبعدها ما تقدرش تعدّل فيهم. نسختك هتتحفظ في «المخزون».</p>
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small" id="csGo">تأكيد وإرسال للتشغيل</button></div>`);
     $('#csGo').onclick = async () => {
