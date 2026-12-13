@@ -1558,7 +1558,7 @@ const ctNamesAll = () => {
   return Array.from(s).sort((a, b) => a.localeCompare(b, 'ar'));
 };
 function visibleReports() {
-  const all = (S.reports || []).filter(r => (S.role === 'employee' || !isArchived(r)) && (!r.weekClosed || (S.role === 'employee' && r.status === 'dup_returned')));
+  const all = (S.reports || []).filter(r => !r.dismissed && (S.role === 'employee' || !isArchived(r)) && (!r.weekClosed || (S.role === 'employee' && r.status === 'dup_returned')));
   if (S.role === 'employee') return all.filter(r => S.srv ? r.createdBy === S.srv.username : normName(r.employee?.name || '') === normName(S.me.name));
   if (S.role === 'contractor') return all.filter(r => (r.contractors || []).some(c => normName(c.name) === normName(S.me.contractor)));
   return all;

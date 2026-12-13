@@ -540,6 +540,7 @@ async function api(req, res, url) {
     const wantAll = new URL(req.url, 'http://x').searchParams.get('all') === '1' && canSeeMoney(role);
     let rows = db.prepare('SELECT * FROM reports ORDER BY seq DESC LIMIT ' + (role === 'employee' ? 1000000 : 5000)).all().map(x => reportOut(x, role, cs, ws, rws));
     if (!wantAll && role !== 'admin' && role !== 'employee') rows = rows.filter(x => !x.archived && (canSeeMoney(role) || !x.weekClosed));
+    rows = rows.filter(x => !x.dismissed);
     rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
     if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && ((!x.archived && !x.opsMonthClosed && !x.weekClosed) || x.status === 'dup_returned'));
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
@@ -553,7 +554,7 @@ async function api(req, res, url) {
     const cs = closedSet(), ws = closedWeeksList(), rws = reopenedWeeksList();
     const rows = db.prepare('SELECT * FROM reports ORDER BY seq').all()
       .map(x => reportOut(x, role, cs, ws, rws))
-      .filter(x => x.status !== 'draft');
+      .filter(x => x.status !== 'draft' && !x.dismissed);
     return json(res, 200, { names: allContractorNames(), reports: rows, exportedAt: new Date().toISOString() });
   }
   if (p === '/api/seq' && m === 'POST') {
