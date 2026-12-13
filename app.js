@@ -809,7 +809,7 @@ function renderDupInList() {
           try { await api.call('POST', '/api/dup-action', { action: 'keep', ids: g.map(z => z.r.id), keepId: keep.r.id }); } catch (e) {}
         }
         try { await api.refresh(); } catch (e) {}
-        renderDupInList();
+        renderList();
       })();
     }
   }
@@ -1739,7 +1739,8 @@ function renderList() {
         <button class="btn small ${S.placeFilter ? 'ghost' : 'gold'}" data-place="">الكل (${sorted.length})</button>
         ${places.map(pl => `<button class="btn small ${S.placeFilter === pl ? 'gold' : 'ghost'}" data-place="${esc(pl)}">${esc(pl)} (${placeCounts[pl]})</button>`).join('')}
       </div></div>` : '';
-  const dupN = canDup ? findDupGroups((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled')).length : 0;
+  /* المجموعة اللي فيها تقرير معتمد بتتحل أوتوماتيك، فمش بتتحسب ولا بتتعرض */
+  const dupN = canDup ? findDupGroups((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled')).filter(g => !(g.length > 1 && g.some(z => z.r.status === 'confirmed'))).length : 0;
   const tabBar = canDup ? `<div class="card" style="padding:8px;display:flex;gap:6px">
     <button class="btn small gold" style="flex:1">التقارير</button>
     <button class="btn small ghost" id="ltDup" style="flex:1">التقارير المكررة ${dupN ? `<span class="pill">${dupN}</span>` : ''}</button></div>` : '';
