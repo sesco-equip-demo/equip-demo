@@ -394,6 +394,14 @@ details.eqgrp>summary::after{content:'▾';float:inline-end;color:var(--muted)}
   .sheet .kv,.sheet .notes,.sheet .foot{break-inside:avoid}
   .sheet .notes{margin-top:4px;padding:3px;min-height:14px;font-size:9.5pt}
   .sheet .foot{margin-top:8px;font-size:10pt}
+  /* صفحة ملخص الكشف: تتظبط في صفحة واحدة مهما كان عدد التقارير */
+  .sheet.sumsheet .hdr h2{font-size:14pt !important}
+  .sheet.sumsheet .hdr{margin-bottom:4px;padding-bottom:3px}
+  .sheet.sumsheet .kv{gap:1px 8px;margin:2px 0 4px;font-size:9pt !important}
+  .sheet.sumsheet table,.sheet.sumsheet table th,.sheet.sumsheet table td{font-size:8.2pt !important;line-height:1.15 !important}
+  .sheet.sumsheet th,.sheet.sumsheet td{padding:1.5px 2px !important}
+  .sheet.sumsheet .notes{margin-top:3px;padding:2px;font-size:8.4pt;min-height:0}
+  .sheet.sumsheet .foot{margin-top:6px;font-size:8.6pt}
   .sheet .copy{margin-top:3px;font-size:8.5pt}
   .sheet thead{display:table-header-group}
   .sheet .pgtag th{background:#fff;border:1px solid #333;text-align:start}
