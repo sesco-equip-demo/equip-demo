@@ -209,6 +209,16 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 .sheet table.ctnd th:nth-child(5),.sheet table.ctnd td:nth-child(5){width:9%}
 .sheet table.ctnd th:nth-child(6),.sheet table.ctnd td:nth-child(6){width:18%}
 .sheet table.ctnd th:nth-child(7),.sheet table.ctnd td:nth-child(7){width:18%}
+/* كشف «بدون سائق» (8 أعمدة): كل عمود على قد محتواه، مش سايب مساحة فاضية */
+.sheet table.ctnd2{table-layout:fixed}
+.sheet table.ctnd2 th:nth-child(1),.sheet table.ctnd2 td:nth-child(1){width:13% !important;white-space:nowrap}
+.sheet table.ctnd2 th:nth-child(2),.sheet table.ctnd2 td:nth-child(2){width:17% !important}
+.sheet table.ctnd2 th:nth-child(3),.sheet table.ctnd2 td:nth-child(3){width:15% !important}
+.sheet table.ctnd2 th:nth-child(4),.sheet table.ctnd2 td:nth-child(4){width:7% !important}
+.sheet table.ctnd2 th:nth-child(5),.sheet table.ctnd2 td:nth-child(5){width:11% !important;white-space:nowrap}
+.sheet table.ctnd2 th:nth-child(6),.sheet table.ctnd2 td:nth-child(6){width:9% !important}
+.sheet table.ctnd2 th:nth-child(7),.sheet table.ctnd2 td:nth-child(7){width:13% !important}
+.sheet table.ctnd2 th:nth-child(8),.sheet table.ctnd2 td:nth-child(8){width:15% !important}
 .sheet .notes{margin-top:8px;font-size:9.5pt;border:1px solid #333;padding:6px;min-height:34px}
 .sheet .foot{display:flex;justify-content:space-between;gap:12px;margin-top:14px;font-size:10pt}
 .sheet .foot .box{flex:1;border-top:1px solid #000;padding-top:4px;text-align:center}
