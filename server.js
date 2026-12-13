@@ -58,11 +58,31 @@ CREATE TABLE IF NOT EXISTS reopened_weeks(wk TEXT PRIMARY KEY, reopened_by TEXT,
 CREATE TABLE IF NOT EXISTS closings(id INTEGER PRIMARY KEY AUTOINCREMENT, contractor TEXT NOT NULL, from_date TEXT, to_date TEXT, count INTEGER, closed_by TEXT, closed_at TEXT, paid_by TEXT, paid_at TEXT);
 CREATE TABLE IF NOT EXISTS equipment(id TEXT PRIMARY KEY, contractor TEXT NOT NULL, name TEXT NOT NULL, type TEXT, code TEXT, work REAL DEFAULT 0, wait REAL DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS contractors(name TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS contractor_archive(name TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, action TEXT, target TEXT);
 CREATE TABLE IF NOT EXISTS errors(id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, username TEXT, kind TEXT, msg TEXT);
 `);
 try { db.prepare('SELECT kind FROM closings LIMIT 1').get(); } catch (e) { db.exec('ALTER TABLE closings ADD COLUMN kind TEXT'); }
+/* سجل المقاولين: كل اسم دخل السيستم بيفضل مسجل حتى لو اتشال من «المقاولين» */
+function rememberContractor(name) {
+  const n = String(name || '').trim();
+  if (!n) return;
+  const now = new Date().toISOString();
+  try { db.prepare('INSERT INTO contractor_archive(name, first_seen, last_seen) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen').run(n, now, now); } catch (e) { /* ignore */ }
+}
+function allContractorNames() {
+  const set = new Map();
+  const put = (n) => { const s = String(n || '').trim(); if (s) set.set(normName(s) || s, s); };
+  try { db.prepare('SELECT name FROM contractor_archive').all().forEach(x => put(x.name)); } catch (e) { /* ignore */ }
+  db.prepare('SELECT name FROM contractors').all().forEach(x => put(x.name));
+  db.prepare('SELECT DISTINCT contractor FROM equipment').all().forEach(x => put(x.contractor));
+  for (const row of db.prepare('SELECT body FROM reports').all()) {
+    try { for (const c of (JSON.parse(row.body).contractors || [])) put(c && c.name); } catch (e) { /* ignore */ }
+  }
+  return Array.from(set.values()).sort((a, b) => a.localeCompare(b, 'ar'));
+}
+try { allContractorNames().forEach(rememberContractor); } catch (e) { /* ignore */ }
 try { db.exec('ALTER TABLE equipment ADD COLUMN wait_nd REAL DEFAULT 0'); } catch (e) { /* column exists */ }
 /* ترحيل لمرة واحدة: الأيام المقفولة بالزرار القديم كانت بتاخد تاريخ التقفيل. نرجّع كل تقرير لتاريخ بداية ورديته. */
 try {
@@ -445,13 +465,14 @@ async function api(req, res, url) {
     if (p === '/api/contractors' && m === 'POST') {
       if (!n) return json(res, 400, { error: 'اكتب اسم المقاول' });
       if (db.prepare('SELECT name FROM contractors').all().some(x => normName(x.name) === normName(n))) return json(res, 409, { error: 'المقاول ده موجود' });
-      db.prepare('INSERT INTO contractors VALUES(?)').run(n); audit(ses.username, 'contractor.add', n); pushEvent('prices'); return json(res, 200, { ok: true });
+      db.prepare('INSERT INTO contractors VALUES(?)').run(n); rememberContractor(n); audit(ses.username, 'contractor.add', n); pushEvent('prices'); return json(res, 200, { ok: true });
     }
     if (p === '/api/contractors/rename' && m === 'POST') {
       const to = upLat(String(b.to || '').trim().slice(0, 80));
       if (!n || !to) return json(res, 400, { error: 'اكتب الاسم الجديد' });
       if (normName(to) !== normName(n) && db.prepare('SELECT name FROM contractors').all().some(x => normName(x.name) === normName(to))) return json(res, 409, { error: 'الاسم ده موجود' });
       db.prepare('INSERT OR IGNORE INTO contractors VALUES(?)').run(to); db.prepare('UPDATE equipment SET contractor=? WHERE contractor=?').run(to, n);
+      rememberContractor(n); rememberContractor(to);
       if (to !== n) db.prepare('DELETE FROM contractors WHERE name=?').run(n);
       audit(ses.username, 'contractor.rename', n + '>' + to); pushEvent('prices'); return json(res, 200, { ok: true });
     }
@@ -526,6 +547,14 @@ async function api(req, res, url) {
     if (repCache.size > 300) repCache.clear();
     repCache.set(ck, { fp, body });
     return sendCached(req, res, body);
+  }
+  if (p === '/api/excel' && m === 'GET') {
+    if (!canSeeMoney(role)) return json(res, 403, { error: 'مش مسموح' });
+    const cs = closedSet(), ws = closedWeeksList(), rws = reopenedWeeksList();
+    const rows = db.prepare('SELECT * FROM reports ORDER BY seq').all()
+      .map(x => reportOut(x, role, cs, ws, rws))
+      .filter(x => x.status !== 'draft');
+    return json(res, 200, { names: allContractorNames(), reports: rows, exportedAt: new Date().toISOString() });
   }
   if (p === '/api/seq' && m === 'POST') {
     if (role !== 'employee' && role !== 'admin') return json(res, 403, { error: 'مش مسموح' });
