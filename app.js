@@ -3652,7 +3652,7 @@ function renderNDReports() {
     for (const x of (c.rows || [])) {
       if (!noDrvOf(x) || x.ndClosed) continue;
       const cc = rowCalc(x, c.name);
-      open.push({ ct: ctName(c), ck: ctKey(ctName(c)), m: monthOf(r), seq: r.seq, type: eqName(x), place: (r.place || '').trim() || '—', code: String(x.code ?? '').trim() || '—', date: r.date, shift: shiftLabel(r), rate: cc.waitRate, money: cc.money });
+      open.push({ id: r.id, ct: ctName(c), ck: ctKey(ctName(c)), m: monthOf(r), seq: r.seq, type: eqName(x), place: (r.place || '').trim() || '—', code: String(x.code ?? '').trim() || '—', date: r.date, shift: shiftLabel(r), rate: cc.waitRate, money: cc.money });
     }
   }
   if (!S.ndrCt) {
@@ -3661,8 +3661,8 @@ function renderNDReports() {
     const cts = Array.from(by.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     view.innerHTML = `
       <div class="card"><h2><span class="n">${open.length}</span> التقارير بدون سائق</h2>
-        <p class="hint" style="margin:-4px 0 0">«تقرير بدون سائق» بيتحسب في كشف حساب المقاول والتقفيل زي أي تقرير، ومكتوب عليه «بدون سائق» في الكشف. التاب ده بيوريك بنود «بدون سائق» اللي لسه مفتوحة، ولو قفلت بند من هنا بيتشال من الكشف العادي عشان ميتحاسبش مرتين. دوس على المقاول، اختار الشهر، واطبع أو صدّر إكسل أو قفّل الكشف.</p></div>
-      ${cts.length ? cts.map(x => { const tot = x.rows.reduce((a, e) => a + e.money, 0); return `<div class="rep" data-ndrct="${esc(x.name)}" style="cursor:pointer"><div class="seq">${x.rows.length}</div><div class="body"><div class="t">${esc(x.name)}</div><div class="m">${x.rows.length} معدة بدون سائق مفتوحة · المستحق ${fmt(Math.round(tot))} ج</div></div><span style="color:var(--muted)">‹</span></div>`; }).join('') : '<div class="card"><div class="empty">مفيش بنود بدون سائق مفتوحة دلوقتي. أول ما تقرير فيه «انتظار بدون سائق» يتعتمد هيظهر هنا تلقائيًا.</div></div>'}`;
+        <p class="hint" style="margin:-4px 0 0">«تقرير بدون سائق» بيتحسب في كشف حساب المقاول والتقفيل زي أي تقرير، ومكتوب عليه «بدون سائق» في الكشف. التاب ده بيوريك بنود «بدون سائق» اللي لسه مفتوحة، ولو قفلت بند من هنا بيتشال من الكشف العادي عشان ميتحاسبش مرتين. دوس على المقاول، اختار الشهر، واطبع أو صدّر إكسل أو قفّل الكشف.</p>
+      ${cts.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px">${cts.map(x => { const tot = x.rows.reduce((a, e) => a + e.money, 0); return `<button class="btn small ghost" data-ndrct="${esc(x.name)}" style="display:flex;align-items:center;gap:6px"><b>${esc(x.name)}</b><span class="pill" style="margin:0">${x.rows.length}</span><span style="color:var(--muted);font-size:11px">${fmt(Math.round(tot))} ج</span></button>`; }).join('')}</div>` : '<div class="empty">مفيش بنود بدون سائق مفتوحة دلوقتي. أول ما تقرير فيه «انتظار بدون سائق» يتعتمد هيظهر هنا تلقائيًا.</div>'}</div>`;
     $$('[data-ndrct]').forEach(n => n.onclick = () => { S.ndrCt = n.dataset.ndrct; render(); window.scrollTo(0, 0); });
     return;
   }
@@ -3700,12 +3700,13 @@ function renderNDReports() {
       ${printBrand()}
       <div class="hdr"><div><h2>كشف معدات بدون سائق — شهر ${monthLabel(m)}</h2><div style="font-size:10pt">${esc(name)}</div></div>
         <div class="meta"><div><b>الفترة:</b> من ${fmtDate(from)} لـ ${fmtDate(to)}</div><div><b>عدد المعدات:</b> ${rows.length}</div><div><b>المستحق:</b> ${fmt(Math.round(tot))} ج</div></div></div>
-      <div class="tblwrap"><table class="ctnd"><thead><tr>${['المعدة', 'مكان العمل', 'الكود', 'التاريخ', 'الوردية', 'سعر بدون سائق', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map(x => `<tr><td>${esc(x.type)}</td><td>${esc(x.place)}</td><td class="nw">${esc(x.code)}</td><td class="nw">${fmtDate(x.date)}</td><td class="nw">${esc(x.shift)}</td><td class="nw">${fmt(x.rate)}</td><td class="nw"><b>${fmt(Math.round(x.money))}</b></td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="5">الإجمالي · ${rows.length} معدة (${nReps} تقرير)</td><td>—</td><td class="nw">${fmt(Math.round(tot))}</td></tr></tfoot></table></div>
+      <div class="tblwrap"><table class="ctnd"><thead><tr>${['تقرير', 'المعدة', 'مكان العمل', 'الكود', 'التاريخ', 'الوردية', 'سعر بدون سائق', 'المستحق'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(x => `<tr><td class="nw"><button class="btn ghost small" data-ndrep="${esc(String(x.id))}" style="padding:2px 6px">${fmtSeq(x.seq)}</button></td><td>${esc(x.type)}</td><td>${esc(x.place)}</td><td class="nw">${esc(x.code)}</td><td class="nw">${fmtDate(x.date)}</td><td class="nw">${esc(x.shift)}</td><td class="nw">${fmt(x.rate)}</td><td class="nw"><b>${fmt(Math.round(x.money))}</b></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="6">الإجمالي · ${rows.length} معدة (${nReps} تقرير)</td><td>—</td><td class="nw">${fmt(Math.round(tot))}</td></tr></tfoot></table></div>
       <div class="foot"><div class="box">توقيع المقاول</div><div class="box">الحسابات</div><div class="box">إدارة التشغيل</div></div>
     </section>`;
   $('#ndrBack2').onclick = () => { S.ndrM = null; render(); window.scrollTo(0, 0); };
+  $$('[data-ndrep]').forEach(b => b.onclick = () => openReport(b.dataset.ndrep));
   $('#ndrPrint').onclick = () => { const t = document.title; document.title = `nd-${name}-${m}`; window.print(); document.title = t; };
   $('#ndrXls').onclick = () => { const pool = reps.filter(r => monthOf(r) === m && (r.contractors || []).some(c => ctKey(ctName(c)) === ck)); exportContractorsXlsx(pool, `${name} · معدات بدون سائق · شهر ${monthLabel(m)}`, `nd-${m}-${name}.xlsx`, { ndOnly: true }); toast('نزل إكسل بدون سائق'); };
   $('#ndrClose').onclick = () => {
