@@ -221,6 +221,9 @@ main{padding:14px 14px 96px; max-width:760px; margin:0 auto}
 .sheet table.ctnd2 th:nth-child(8),.sheet table.ctnd2 td:nth-child(8){width:15% !important}
 .sheet .notes{margin-top:8px;font-size:9.5pt;border:1px solid #333;padding:6px;min-height:34px}
 .sheet .foot{display:flex;justify-content:space-between;gap:12px;margin-top:14px;font-size:10pt}
+.sheet .shifthdr{display:flex;justify-content:space-between;align-items:baseline;gap:8px;background:#eef2f7;border:1px solid #333;border-bottom:0;padding:4px 6px;margin-top:10px;font-size:10.5pt;break-after:avoid;break-inside:avoid}
+.sheet .shifthdr span{font-size:9pt;color:#334155}
+.sheet .shifthdr+table{margin-top:0}
 .sheet .foot .box{flex:1;border-top:1px solid #000;padding-top:4px;text-align:center}
 .sheet .sigimg{max-height:52px}
 .sheet .copy{font-size:8.5pt;color:#444;text-align:center;margin-top:6px}
