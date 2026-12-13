@@ -806,18 +806,22 @@ function renderDupInList() {
   const allGroups = findDupGroups(all);
   let groups = allGroups;
   /* فيه تقرير معتمد جوه المجموعة؟ الباقي بيتلغي أوتوماتيك، والمجموعة بتختفي من العرض */
-  const confGroups = allGroups.filter(g => g.length > 1 && g.some(z => z.r.status === 'confirmed'));
+  /* تقرير اتعمله إعادة تفعيل يدوي مش بيتلغي أوتوماتيك — القرار لآدمي */
+  const victimsOf = (g) => g.filter(z => z.r.status !== 'confirmed' && !z.r.reactivated);
+  const confGroups = allGroups.filter(g => g.length > 1 && g.some(z => z.r.status === 'confirmed') && victimsOf(g).length);
   if (confGroups.length) {
     S.dupAuto = S.dupAuto || new Set();
     const keyOf = (g) => g.map(z => z.r.id).sort().join(',');
     const todo = confGroups.filter(g => !S.dupAuto.has(keyOf(g)));
     todo.forEach(g => S.dupAuto.add(keyOf(g)));
-    groups = groups.filter(g => !(g.length > 1 && g.some(z => z.r.status === 'confirmed')));
+    const autoKeys = new Set(confGroups.map(keyOf));
+    groups = groups.filter(g => !autoKeys.has(keyOf(g)));
     if (todo.length) {
       (async () => {
         for (const g of todo) {
           const keep = g.find(z => z.r.status === 'confirmed');
-          try { await api.call('POST', '/api/dup-action', { action: 'keep', ids: g.map(z => z.r.id), keepId: keep.r.id }); } catch (e) {}
+          const ids = [keep.r.id, ...victimsOf(g).map(z => z.r.id)];
+          try { await api.call('POST', '/api/dup-action', { action: 'keep', ids, keepId: keep.r.id }); } catch (e) {}
         }
         try { await api.refresh(); } catch (e) {}
         renderList();
@@ -1750,7 +1754,7 @@ function renderList() {
         ${places.map(pl => `<button class="btn small ${S.placeFilter === pl ? 'gold' : 'ghost'}" data-place="${esc(pl)}">${esc(pl)} (${placeCounts[pl]})</button>`).join('')}
       </div></div>` : '';
   /* المجموعة اللي فيها تقرير معتمد بتتحل أوتوماتيك، فمش بتتحسب ولا بتتعرض */
-  const dupN = canDup ? findDupGroups((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled')).filter(g => !(g.length > 1 && g.some(z => z.r.status === 'confirmed'))).length : 0;
+  const dupN = canDup ? findDupGroups((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled')).filter(g => !(g.length > 1 && g.some(z => z.r.status === 'confirmed') && g.some(z => z.r.status !== 'confirmed' && !z.r.reactivated))).length : 0;
   const tabBar = canDup ? `<div class="card" style="padding:8px;display:flex;gap:6px">
     <button class="btn small gold" style="flex:1">التقارير</button>
     <button class="btn small ghost" id="ltDup" style="flex:1">التقارير المكررة ${dupN ? `<span class="pill">${dupN}</span>` : ''}</button></div>` : '';
@@ -2489,12 +2493,16 @@ function dupIdSet() {
 function dupGroupOf(r) {
   const all = (S.reports || []).filter(x => !isArchived(x) && x.status !== 'canceled');
   for (const g of findDupGroups(all)) if (g.some(z => z.r.id === r.id)) return g;
+  /* التقرير نفسه ملغي؟ ندوّره مع باقي المجموعة */
+  if (!all.some(x => x.id === r.id)) {
+    for (const g of findDupGroups([...all, r])) if (g.some(z => z.r.id === r.id)) return g;
+  }
   return null;
 }
 /* اعتماد التقرير: لو عنده تكرار، الباقي بيتلغي أوتوماتيك (نفس منطق شاشة التكرار) */
 async function approveWithDup(r) {
   const g = dupGroupOf(r);
-  const others = g ? g.filter(z => z.r.id !== r.id && z.r.status !== 'draft' && z.r.status !== 'canceled') : [];
+  const others = g ? g.filter(z => z.r.id !== r.id && z.r.status !== 'draft' && z.r.status !== 'canceled' && !z.r.reactivated) : [];
   if (!others.length) { await api.updateReport(r.id, { status: 'confirmed' }); return 0; }
   await api.call('POST', '/api/dup-action', { action: 'keep', ids: g.map(z => z.r.id), keepId: r.id });
   return others.length;
@@ -4016,8 +4024,31 @@ function renderNDReports() {
 
 /* إعادة تفعيل تقرير ملغي: يرجع «بانتظار الاعتماد» وبعد الاعتماد بيتحسب تلقائي في كشوف المقاول */
 function confirmReactivate(r) {
-  modal(`<h3>إعادة تفعيل التقرير</h3><p>التقرير رقم ${fmtSeq(r.seq)} (${fmtDate(r.date)}) هيرجع «بانتظار الاعتماد». بعد ما التشغيل يعتمده هيتحسب تلقائي في كشف المقاول وصفحة شهره.</p><div class="acts"><button class="btn small gold" id="rcYes">إعادة تفعيل</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
-  $('#rcYes').onclick = async () => { try { await api.updateReport(r.id, { status: 'submitted' }); closeModal(); toast('التقرير رجع بانتظار الاعتماد'); } catch (e) { closeModal(); toast(e.message || 'مش مسموح'); } };
+  const g = dupGroupOf(r);
+  const conf = g ? g.filter(z => z.r.id !== r.id && z.r.status === 'confirmed') : [];
+  if (!conf.length) {
+    modal(`<h3>إعادة تفعيل التقرير</h3><p>التقرير رقم ${fmtSeq(r.seq)} (${fmtDate(r.date)}) هيرجع «بانتظار الاعتماد». بعد ما التشغيل يعتمده هيتحسب تلقائي في كشف المقاول وصفحة شهره.</p><div class="acts"><button class="btn small gold" id="rcYes">إعادة تفعيل</button><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+    $('#rcYes').onclick = async () => { try { await api.updateReport(r.id, { status: 'submitted' }); closeModal(); toast('التقرير رجع بانتظار الاعتماد'); await api.refresh(); render(); } catch (e) { closeModal(); toast(e.message || 'مش مسموح'); } };
+    return;
+  }
+  modal(`<h3>إعادة تفعيل التقرير ${fmtSeq(r.seq)}</h3>
+    <p class="hint">فيه تقرير معتمد في نفس مجموعة التكرار: ${conf.map(z => '#' + fmtSeq(z.r.seq)).join(' · ')}. التقرير اللي هتفعّله مش هيتلغي أوتوماتيك بعد كده — اختار تحب تعمل إيه في المعتمد.</p>
+    <div class="acts" style="flex-wrap:wrap">
+      <button class="btn small danger" id="rcSwap">ألغي المعتمد وأفعّل ده</button>
+      <button class="btn small gold" id="rcBoth">فعّل الاتنين</button>
+      <button class="btn small ghost" onclick="__closeModal()">رجوع</button>
+    </div>`);
+  $('#rcBoth').onclick = async () => {
+    try { await api.updateReport(r.id, { status: 'submitted' }); closeModal(); toast('اتفعّل التقرير، والمعتمد سايبه زي ما هو'); await api.refresh(); render(); }
+    catch (e) { closeModal(); toast(e.message || 'مش مسموح'); }
+  };
+  $('#rcSwap').onclick = async () => {
+    try {
+      await api.updateReport(r.id, { status: 'submitted' });
+      for (const z of conf) await api.call('POST', '/api/dup-action', { action: 'delete', ids: [z.r.id] });
+      closeModal(); toast('اتفعّل التقرير، واتلغى المعتمد'); await api.refresh(); render();
+    } catch (e) { toast(e.message || 'حصل خطأ'); }
+  };
 }
 
 /* تاب «الملغي»: كل تقرير اتلغى أو دخل دورة المراجعة — عرض وسجل، وأزرار المراجعة في تاب «المراجعة» */
@@ -4025,7 +4056,7 @@ function confirmReactivate(r) {
 function canceledInReview() {
   const live = (S.reports || []).filter(r => !isArchived(r));
   /* بس اللي لسه متوقف أو راجع للموظف. أي تقرير معتمد أو بانتظار الاعتماد خرج من الدورة */
-  return live.filter(r => r.status === 'canceled' || r.status === 'rejected');
+  return live.filter(r => (r.status === 'canceled' || r.status === 'rejected') && !r.dismissed);
 }
 function revStageOf(r) { return (r.rev && r.rev.stage) ? r.rev.stage : (r.status === 'canceled' ? 'legacy' : 'done'); }
 function revSortNew(a, b) {
@@ -4074,10 +4105,46 @@ function renderCanceled() {
     ${list.length ? list.map(r => `<div class="rep revrow" data-rep="${r.id}" style="cursor:pointer">
         <div class="seq">#${fmtSeq(r.seq)}</div>
         <div class="body">${revHead(r, money)}${revWhy(r)}</div>
-        ${canRe ? `<div class="rev-acts"><button class="btn small gold" data-react="${r.id}">إعادة تفعيل</button></div>` : ''}
+        ${canRe ? `<div class="rev-acts"><button class="btn small gold" data-react="${r.id}">إعادة تفعيل</button><button class="btn small ghost" data-redirect="${r.id}">إعادة توجيه</button><button class="btn small danger" data-cancdel="${r.id}">حذف</button></div>` : ''}
       </div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير ملغية. 👌</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = (e) => { if (e.target.closest('button')) return; openReport(n.dataset.rep); });
   $$('[data-react]').forEach(n => n.onclick = () => { const r = (S.reports || []).find(x => x.id === n.dataset.react); if (r) confirmReactivate(r); });
+  $$('[data-redirect]').forEach(n => n.onclick = (e) => {
+    e.stopPropagation();
+    const r = (S.reports || []).find(x => x.id === n.dataset.redirect); if (!r) return;
+    modal(`<h3>إعادة توجيه التقرير رقم ${fmtSeq(r.seq)}</h3>
+      <p class="hint">التقرير هيرجع للدورة: يا للموظف يعدّله، يا لإدارة التشغيل تراجعه. اختار.</p>
+      <div class="acts" style="flex-wrap:wrap">
+        <button class="btn small gold" id="rdEmp">حوّل للموظف</button>
+        <button class="btn small" id="rdOps">حوّل لإدارة التشغيل</button>
+        <button class="btn small ghost" onclick="__closeModal()">رجوع</button>
+      </div>`);
+    $('#rdEmp').onclick = () => {
+      modal(`<h3>تحويل التقرير ${fmtSeq(r.seq)} للموظف</h3><p class="hint">اكتب للموظف اللي محتاج تعديله (إجباري — هيظهر عنده في «الملغي»).</p>
+        <div class="field"><textarea id="rdWhy" rows="3" placeholder="مثال: ساعات الانتظار ناقصة، صحّحها وابعت تاني"></textarea></div>
+        <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small gold" id="rdEmpGo">حوّل للموظف</button></div>`);
+      $('#rdEmpGo').onclick = async () => {
+        const why = ($('#rdWhy').value || '').trim();
+        if (!why) { toast('اكتب للموظف اللي محتاج تعديله'); return; }
+        try { await api.call('POST', '/api/dup-action', { action: 'redirect', ids: [r.id], to: 'employee', reason: why }); closeModal(); toast('اتحوّل للموظف'); await api.refresh(); render(); }
+        catch (err) { toast(err.message || 'حصل خطأ'); }
+      };
+    };
+    $('#rdOps').onclick = async () => {
+      try { await api.call('POST', '/api/dup-action', { action: 'redirect', ids: [r.id], to: 'ops' }); closeModal(); toast('اتحوّل لإدارة التشغيل'); await api.refresh(); render(); }
+      catch (err) { toast(err.message || 'حصل خطأ'); }
+    };
+  });
+  $$('[data-cancdel]').forEach(n => n.onclick = (e) => {
+    e.stopPropagation();
+    const r = (S.reports || []).find(x => x.id === n.dataset.cancdel); if (!r) return;
+    modal(`<h3>حذف التقرير رقم ${fmtSeq(r.seq)}</h3><p class="hint">التقرير هيتشال من تاب «الملغي» نهائيًا ومش هيرجع في القوايم، والحركة هتتسجل باسمك في سجل الحركات.</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button><button class="btn small danger" id="cancDelGo">احذف التقرير</button></div>`);
+    $('#cancDelGo').onclick = async () => {
+      try { await api.call('POST', '/api/dup-action', { action: 'dismiss', ids: [r.id] }); closeModal(); toast('اتحذف التقرير من الملغي'); await api.refresh(); render(); }
+      catch (err) { toast(err.message || 'حصل خطأ'); }
+    };
+  });
 }
 
 /* تاب «المراجعة»: طابور التشغيل + اللي مع الموظف + اللي خلص */
