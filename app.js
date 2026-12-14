@@ -30,6 +30,13 @@ function modal(html, cls) {
   modalEl.onclick = (e) => { if (e.target === modalEl) closeModal(); };
 }
 function closeModal() { modalEl.hidden = true; modalEl.innerHTML = ''; }
+/* رسالة منع واضحة (تكرار لسه متحلش وغيره) — مش توست قصير */
+function blockedModal(title, msg) {
+  let m = String(msg || '');
+  if (m.startsWith(title + ':')) m = m.slice(title.length + 1).trim();
+  modal(`<h3>${esc(title)}</h3><p class="hint" style="white-space:pre-wrap;line-height:2;font-size:13px">${esc(m)}</p>
+    <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+}
 window.__closeModal = closeModal;
 
 /* ================= error log (for the admin health page) ================= */
@@ -3297,7 +3304,10 @@ function renderDayClose() {
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small" id="dcGo">تأكيد التقفيل</button></div>`);
     $('#dcGo').onclick = async () => {
       try { const r = await api.call('POST', '/api/close-day', { date: d }); await api.refresh(); closeModal(); S.dcPlace = ''; toast(`اتقفل يوم ${fmtDate(d)}: ${r.count} تقرير`); renderDayClose(); }
-      catch (e) { toast(e.message || 'حصل خطأ'); }
+      catch (e) {
+        await api.refresh().catch(() => {});
+        blockedModal('مش هينفع تقفّل اليوم', e.message || 'حصل خطأ');
+      }
     };
   });
   bind(renderDayClose);
@@ -3366,7 +3376,11 @@ function renderMine() {
       <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small" id="csGo">تأكيد وإرسال للتشغيل</button></div>`);
     $('#csGo').onclick = async () => {
       try { const r = await api.call('POST', '/api/close-shift', { ids: g.reps.map(x => x.id) }); await api.refresh(); closeModal(); toast(`اتبعت ${r.count} تقرير للتشغيل`); renderMine(); }
-      catch (e) { toast(e.message || 'حصل خطأ'); }
+      catch (e) {
+        try { if (window.__sndAlert) window.__sndAlert(); } catch (e2) {}
+        await api.refresh().catch(() => {});
+        blockedModal('مش هينفع تقفّل الوردية', e.message || 'حصل خطأ');
+      }
     };
   });
 }

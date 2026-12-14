@@ -255,6 +255,66 @@ const eqKey = (s) => normDig(String(s ?? ''))
   .toLowerCase();
 const nzCode = (c) => { const d = normDig(String(c ?? '').trim()); return d && d !== '0' ? d : ''; };
 const eqRowName = (x) => String((x && (x.type || '')) || '').trim() + (x && String(x.model || '').trim() ? ' – ' + String(x.model).trim() : '');
+
+/* ---------- فحص التكرار قبل التقفيل ----------
+   التكرار = نفس اليوم + نفس الوردية + نفس المقاول + نفس المعدة (نفس الكود، أو نفس الاسم لو الكود ناقص)
+   عند كل الموظفين مش عند الموظف الواحد بس. */
+const SEQ_BLOCK = 99999999;
+const seqPrefix = (k) => { let out = ''; while (k > 0) { k--; out = String.fromCharCode(65 + (k % 26)) + out; k = Math.floor(k / 26); } return out; };
+const fmtSeqS = (n) => { const v = Number(n); if (!Number.isInteger(v) || v < 1) return String(n); return seqPrefix(Math.floor((v - 1) / SEQ_BLOCK)) + String((v - 1) % SEQ_BLOCK + 1).padStart(8, '0'); };
+const dmY = (d) => { const p = String(d || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : String(d || '—'); };
+const isNDrow = (x) => !!x.noDriver || /بدون\s*سائق/.test(String((x && x.note) || ''));
+function dupGroupsAll() {
+  const live = db.prepare('SELECT id, seq, status, body FROM reports').all()
+    .filter(r => r.status !== 'canceled' && r.status !== 'rejected')
+    .map(r => ({ id: r.id, seq: r.seq, status: r.status, body: JSON.parse(r.body) }))
+    .filter(r => r.body && !r.body.dismissed);
+  const buckets = new Map();
+  for (const r of live) {
+    for (const c of (r.body.contractors || [])) for (const x of (c.rows || [])) {
+      const k = [r.body.date, r.body.shift === 'night' ? 'night' : 'day', normName((c && c.name) || ''), isNDrow(x) ? 'nd' : 'reg'].join('|');
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k).push({ id: r.id, seq: r.seq, status: r.status, date: r.body.date, shift: r.body.shift === 'night' ? 'night' : 'day', contractor: String((c && c.name) || '').trim(), eq: eqRowName(x), code: nzCode(x.code), nameKey: eqKey(eqRowName(x)), eqId: (x && x.eqId) || '' });
+    }
+  }
+  const out = [];
+  for (const [, items] of buckets) {
+    const parent = items.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+      const x = items[i], y = items[j];
+      if (x.id === y.id) continue;
+      const codesConflict = x.code && y.code && x.code !== y.code;
+      const idsConflict = x.eqId && y.eqId && x.eqId !== y.eqId;
+      const codeMatch = x.code && y.code && x.code === y.code;
+      const nameMatch = !codesConflict && !idsConflict && x.nameKey && x.nameKey === y.nameKey;
+      if (codeMatch || nameMatch) parent[find(i)] = find(j);
+    }
+    const cls = new Map();
+    items.forEach((it, i) => { const p = find(i); if (!cls.has(p)) cls.set(p, []); cls.get(p).push(it); });
+    for (const [, members] of cls) {
+      const byRep = new Map();
+      for (const m of members) if (!byRep.has(m.id)) byRep.set(m.id, m);
+      const reps = [...byRep.values()];
+      if (reps.length < 2) continue;
+      out.push({ date: reps[0].date, shift: reps[0].shift, contractor: reps[0].contractor, eq: reps[0].eq, code: reps[0].code, seqs: reps.map(r => r.seq).sort((p, q) => p - q), ids: reps.map(r => r.id) });
+    }
+  }
+  return out;
+}
+function dupBlock(ids) {
+  const want = new Set(ids.map(String));
+  return dupGroupsAll().filter(g => g.ids.some(id => want.has(id)));
+}
+function dupMsg(groups, what) {
+  const parts = groups.slice(0, 3).map(g => {
+    const sh = g.shift === 'night' ? 'ليلي' : 'نهاري';
+    const eq = (g.eq || 'معدة').trim();
+    return `معدة «${eq}»${g.code ? ' (كود ' + g.code + ')' : ''} عند المقاول «${g.contractor || 'بدون اسم'}» يوم ${dmY(g.date)} وردية ${sh} — مسجلة في ${g.seqs.length} تقارير: ${g.seqs.map(fmtSeqS).join(' و ')}`;
+  });
+  const more = groups.length > 3 ? ` وكمان ${groups.length - 3} حالة تكرار تانية` : '';
+  return `مش هينفع ${what}: فيه تكرار لسه متحلش. ${parts.join(' · ')}${more}. لازم واحد من أصحاب التقارير يحذف تقريره المكرر الأول — أول ما يتحذف، التقفيل يفتح للكل.`;
+}
 /* مسافة الحروف (Damerau-Levenshtein) لغلطات الكتابة البسيطة زي فلوفو/فولفو */
 function levDist(a, b) {
   const m = a.length, n = b.length;
@@ -854,6 +914,9 @@ function repMissing(b) {
       if (miss.length) bad.push({ seq: row.seq, miss });
     }
     if (bad.length) return json(res, 400, { error: `فيه ${bad.length} تقرير فيهم بيانات ناقصة. كمّلهم الأول — تقرير ${bad[0].seq}: ${bad[0].miss.slice(0, 3).join(' · ')}`, missing: bad });
+    /* تكرار مع تقرير موظف تاني (أو تقرير تاني لنفس الموظف): التقفيل يقف لحد ما واحد يحذف تقريره */
+    const dupsCS = dupBlock(ids);
+    if (dupsCS.length) return json(res, 409, { error: dupMsg(dupsCS, 'تقفّل الوردية'), duplicates: dupsCS });
     let n = 0; const now = new Date().toISOString();
     for (const id of ids) {
       const row = db.prepare('SELECT * FROM reports WHERE id=?').get(id);
@@ -886,6 +949,12 @@ function repMissing(b) {
     const b = await readBody(req);
     const day = String(b.date || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return json(res, 400, { error: 'تاريخ غلط' });
+    /* نفس فحص التكرار: اليوم ميتقفلش وفيه تقريرين لنفس المعدة في نفس الوردية */
+    const dayIds = db.prepare("SELECT id, body FROM reports WHERE status='confirmed'").all()
+      .filter(x => { const b0 = JSON.parse(x.body); return !b0.dayClosed && !b0.dismissed && b0.date === day; })
+      .map(x => x.id);
+    const dupsCD = dupBlock(dayIds);
+    if (dupsCD.length) return json(res, 409, { error: dupMsg(dupsCD, 'تقفّل اليوم'), duplicates: dupsCD });
     let n = 0;
     for (const row of db.prepare("SELECT * FROM reports WHERE status='confirmed'").all()) {
       const body = JSON.parse(row.body);
