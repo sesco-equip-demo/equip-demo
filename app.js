@@ -933,6 +933,89 @@ function renderDupInList() {
   });
 }
 
+/* ================= تنبيهات الازدواج: نفس المعدة بساعات عمل وببدون سائق ================= */
+/* تنبيه مش منع: الموظف بيقفل ورديته عادي، وإدارة التشغيل بتراجع قبل الاعتماد. */
+function findNdAlerts(reps) {
+  const buckets = new Map();
+  for (const r of reps) {
+    if (r.status === 'rejected' || r.status === 'canceled') continue;
+    for (const c of (r.contractors || [])) for (const x of (c.rows || [])) {
+      const bk = [r.date, r.shift, normName(c.name || '')].join('|');
+      if (!buckets.has(bk)) buckets.set(bk, []);
+      buckets.get(bk).push({ r, cname: String(c.name || '').trim(), eq: eqName(x).trim(), codeKey: nzCode(x.code).toLowerCase(), nameKey: eqKey(eqName(x)), eqId: x.eqId || '', nd: noDrvOf(x), work: +rowCalc(x, c.name).work || 0 });
+    }
+  }
+  /* التقرير بيفضل «مفتوح» لحد ما التشغيل يعمل حاجة: اعتماد / حذف / إرجاع */
+  const pend = (m) => m.r.status === 'draft' || m.r.status === 'submitted';
+  const out = [];
+  for (const [, items] of buckets) {
+    const parent = items.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+      const a = items[i], b = items[j];
+      if (a.r.id === b.r.id) continue;
+      const codesConflict = a.codeKey && b.codeKey && a.codeKey !== b.codeKey;
+      const idsConflict = a.eqId && b.eqId && a.eqId !== b.eqId;
+      const codeMatch = a.codeKey && b.codeKey && a.codeKey === b.codeKey;
+      const nameMatch = !codesConflict && !idsConflict && a.nameKey && a.nameKey === b.nameKey;
+      if (codeMatch || nameMatch) parent[find(i)] = find(j);
+    }
+    const cl = new Map();
+    items.forEach((it, i) => { const p = find(i); if (!cl.has(p)) cl.set(p, []); cl.get(p).push(it); });
+    for (const [, members] of cl) {
+      const byRep = new Map();
+      for (const m of members) if (!byRep.has(m.r.id)) byRep.set(m.r.id, m);
+      const live = [...byRep.values()].filter(pend);
+      const reg = live.filter(m => !m.nd), nd = live.filter(m => m.nd);
+      if (!reg.length || !nd.length) continue;
+      out.push({ date: reg[0].r.date, shift: reg[0].r.shift, contractor: reg[0].cname, eq: reg[0].eq, code: reg[0].codeKey, reg, nd });
+    }
+  }
+  return out.sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(a.eq).localeCompare(String(b.eq)));
+}
+function ndAlertsOpen() { return findNdAlerts((S.reports || []).filter(r => !isArchived(r) && r.status !== 'canceled')); }
+function renderNdAlerts() {
+  const alerts = ndAlertsOpen();
+  const placesOf = (arr) => { const s = [...new Set(arr.map(m => String(m.r.place || '').trim()).filter(Boolean))]; return s.length ? s.join('، ') : 'بدون مكان'; };
+  const rowHTML = (m) => `<div class="rep"><div class="seq">#${fmtSeq(m.r.seq)}</div>
+      <div class="body"><div class="t">تقرير ${fmtSeq(m.r.seq)} · ${m.nd ? 'بدون سائق' : 'بساعات عمل (' + fmt(m.work) + ' ساعة)'} ${statusBadge(m.r.status, m.r)}</div>
+      <div class="m">${esc(m.r.ownerName || m.r.employee?.name || m.r.createdBy || '—')} · ${esc(m.r.place || 'بدون مكان')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        <button class="btn small gold" data-ndkeep="${m.r.id}">اعتماد</button>
+        <button class="btn small danger" data-nddel="${m.r.id}">حذف</button>
+        <button class="btn small ghost" data-ndret="${m.r.id}">إرجاع للموظف</button>
+      </div></div></div>`;
+  view.innerHTML = `
+    <div class="card"><h2>تنبيهات الازدواج <span class="pill" style="margin-inline-start:6px">${alerts.length}</span></h2>
+      <p class="hint" style="margin:2px 0 0">نفس المعدة عند نفس المقاول في نفس اليوم والوردية، متسجلة مرة بساعات عمل ومرة «بدون سائق». ده مش تكرار بيمنع الموظف من التقفيل — تنبيه ليكم تراجعوه قبل الاعتماد عشان المقاول ما يحاسبش مرتين. التنبيه بيفضل ظاهر لحد ما تعتمدوا أو تحذفوا أو ترجّعوا واحد من التقريرين.</p></div>
+    ${alerts.length ? alerts.map(a => `<div class="card ndal">
+      <h2>${esc(a.eq || 'معدة')}${a.code ? ` <span class="dupcode">كود ${esc(a.code)}</span>` : ''}</h2>
+      <p class="hint" style="margin:2px 0 0">${esc(a.contractor || 'بدون اسم')} · ${fmtDate(a.date)} · ${shiftLabel(a.reg[0].r)}</p>
+      <p class="ndwarn">⚠ المعدة متسجلة بساعات عمل في «${esc(placesOf(a.reg))}» وببدون سائق في «${esc(placesOf(a.nd))}» — المقاول ممكن يحاسب مرتين، راجعوا قبل الاعتماد.</p>
+      ${a.reg.map(rowHTML).join('')}
+      ${a.nd.map(rowHTML).join('')}
+    </div>`).join('') : '<div class="card"><div class="empty">مفيش تنبيهات ازدواج. 👌</div></div>'}`;
+  $$('[data-ndkeep]').forEach(b => b.onclick = (e) => { e.stopPropagation(); ndAct('keep', b.dataset.ndkeep); });
+  $$('[data-nddel]').forEach(b => b.onclick = (e) => { e.stopPropagation(); ndAct('delete', b.dataset.nddel); });
+  $$('[data-ndret]').forEach(b => b.onclick = (e) => { e.stopPropagation(); ndAct('return', b.dataset.ndret); });
+}
+function ndAct(kind, id) {
+  const r = (S.reports || []).find(x => x.id === id) || {};
+  const lbl = kind === 'keep' ? 'اعتماد التقرير' : kind === 'delete' ? 'حذف التقرير' : 'إرجاع التقرير للموظف';
+  const note = kind === 'keep' ? 'التقرير ده بس هيتعتمد، والتاني مش هيتغير.' : kind === 'delete' ? 'التقرير هيتلغى ويتشال من التقفيل والحسابات.' : 'التقرير هيرجع للموظف صاحبه يعدّله.';
+  modal(`<h3>${lbl} رقم ${fmtSeq(r.seq || 0)}</h3><p class="hint">${note} الحركة بتتسجل باسمك.</p>
+    <div class="acts"><button class="btn small ghost" onclick="__closeModal()">إلغاء</button><button class="btn small ${kind === 'delete' ? 'danger' : 'gold'}" id="ndGo">تأكيد</button></div>`);
+  $('#ndGo').onclick = async () => {
+    try {
+      const act = kind === 'keep' ? { action: 'keep', ids: [id], keepId: id } : { action: kind, ids: [id] };
+      await api.call('POST', '/api/dup-action', act);
+      closeModal();
+      toast(kind === 'keep' ? 'اتعتمد التقرير' : kind === 'delete' ? 'اتحذف التقرير' : 'اترجعت للموظف');
+      await api.refresh(); renderNdAlerts();
+    } catch (err) { toast(err.message || 'حصل خطأ'); }
+  };
+}
+
 /* ================= تقارير مكررة: اختيار الصحيح (الموظف) ================= */
 function renderDupResolve(rid) {
   const r0 = S.reports.find(r => r.id === rid);
@@ -1666,6 +1749,7 @@ function updateBadges() {
     const circ = canceledInReview();
     setTabCount('canc', circ.length, { title: 'تقارير ملغية أو في دورة المراجعة' });
     setTabCount('revw', circ.filter(r => revStageOf(r) === 'ops').length, { alert: true, title: 'تقارير مستنية مراجعة التشغيل' });
+    setTabCount('ndalerts', ndAlertsOpen().length, { alert: true, hot: true, title: 'تنبيهات ازدواج مفتوحة' });
   }
   if (moneyRole) {
     setTabCount('ndr', ndOpenRows(), { title: 'صفوف بدون سائق لسه مفتوحة' });
@@ -4809,6 +4893,7 @@ function render() {
   else if (S.tab === 'new') renderForm();
   else if (S.tab === 'list') renderList();
   else if (S.tab === 'mine') { if (S.role === 'employee') renderMine(); else renderList(); }
+  else if (S.tab === 'ndalerts') renderNdAlerts();
   else if (S.tab === 'empdup') { if (S.role === 'employee') renderEmpDups(); else renderHome(); }
   else if (S.tab === 'accret') { if (S.role === 'employee') renderAccReturned(); else renderHome(); }
   else if (S.tab === 'stock') { if (S.role === 'employee') renderStock(); else renderList(); }
