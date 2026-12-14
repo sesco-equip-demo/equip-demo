@@ -1,7 +1,7 @@
 FROM node:22-slim
 WORKDIR /app
 COPY server.js dblink.js ./server/
-COPY app.js index.html styles.css ./public/
+COPY app.js index.html styles.css firebase-config.js ./public/
 COPY logo.b64 ./
 RUN base64 -d logo.b64 > public/logo.png && rm logo.b64
 COPY package.json ./

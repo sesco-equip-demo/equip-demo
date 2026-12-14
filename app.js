@@ -1,3 +1,5 @@
+import { firebaseConfig, IS_CONFIGURED } from './firebase-config.js';
+
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -77,14 +79,55 @@ const S = {
 
 const DEFAULT_PRICES = {}; // مفيش أسعار مبدئية: الحسابات بتضيف المعدات وأسعارها بنفسها
 
-/* ================= backend: server (SQLite) or local demo ================= */
+/* ================= backend: Firestore or local demo ================= */
 const api = {
   mode: 'local',
   uid: 'local',
   _subs: [],
   async init() {
     if (location.protocol.startsWith('http') && await this._tryServer()) return;
-    this.mode = 'local'; this._initLocal();
+    if (!IS_CONFIGURED) { this.mode = 'local'; this._initLocal(); return; }
+    try {
+      const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js');
+      const { getAuth, signInAnonymously, onAuthStateChanged } = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js');
+      const fs = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js');
+      const app = initializeApp(firebaseConfig);
+      const auth = getAuth(app);
+      const db = fs.initializeFirestore(app, {
+        localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() })
+      });
+      await signInAnonymously(auth).catch((e) => { console.warn('anon auth', e); });
+      await new Promise((res) => {
+        const stop = onAuthStateChanged(auth, (u) => { if (u) { api.uid = u.uid; stop(); res(); } });
+        setTimeout(res, 4000);
+      });
+      this.mode = 'firestore';
+      this.fs = fs; this.db = db;
+      fs.onSnapshot(
+        fs.query(fs.collection(db, 'reports'), fs.orderBy('seq', 'desc'), fs.limit(300)),
+        (snap) => {
+          const prev = S.reports.length;
+          S.reports = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+          api.online = true; paintConn();
+          if (prev && S.reports.length > prev) {
+            const newest = S.reports.find(r => !S._seen?.has(r.id));
+            if (newest && S._seen?.size) toast(`تقرير جديد وصل: #${fmtSeq(newest.seq)} · ${newest.contractor || ''}`);
+          }
+          S._seen = new Set(S.reports.map(r => r.id));
+          renderIfList();
+        },
+        (err) => { console.warn('reports snapshot', err); api.online = false; paintConn(); }
+      );
+      fs.onSnapshot(fs.collection(db, 'prices'), (snap) => {
+        const p = {};
+        snap.docs.forEach(d => { p[d.id] = d.data(); });
+        if (!Object.keys(p).length) { Object.entries(DEFAULT_PRICES).forEach(([k, v]) => this.setPrice(k, v)); }
+        S.prices = p; renderIfPrices();
+      });
+    } catch (e) {
+      console.warn('firebase init failed, falling back to local', e);
+      this.mode = 'local'; this._initLocal();
+    }
   },
   async _tryServer() {
     try {
@@ -243,11 +286,26 @@ const api = {
     renderIfList(); renderIfPrices();
   },
   async nextSeq() {
+    if (this.mode === 'firestore') {
+      const { runTransaction, doc } = this.fs;
+      return await runTransaction(this.db, async (tx) => {
+        const ref = doc(this.db, 'meta', 'counters');
+        const snap = await tx.get(ref);
+        const cur = snap.exists() ? (snap.data().reports || 0) : 0;
+        tx.set(ref, { reports: cur + 1 }, { merge: true });
+        return cur + 1;
+      });
+    }
     const cur = parseInt(localStorage.getItem('eq_counter') || '0', 10) + 1;
     localStorage.setItem('eq_counter', String(cur));
     return cur;
   },
   async addReport(rep) {
+    if (this.mode === 'firestore') {
+      const { addDoc, collection, serverTimestamp } = this.fs;
+      const ref = await addDoc(collection(this.db, 'reports'), { ...rep, createdAt: serverTimestamp() });
+      return ref.id;
+    }
     const all = JSON.parse(localStorage.getItem('eq_reports') || '[]');
     rep = { ...rep, id: 'r' + Date.now(), createdAt: new Date().toISOString() };
     all.push(rep);
@@ -256,11 +314,17 @@ const api = {
     return rep.id;
   },
   async updateReport(id, patch) {
+    if (this.mode === 'firestore') {
+      const { doc, updateDoc } = this.fs;
+      await updateDoc(doc(this.db, 'reports', id), patch);
+      return;
+    }
     const all = JSON.parse(localStorage.getItem('eq_reports') || '[]').map(r => r.id === id ? { ...r, ...patch } : r);
     localStorage.setItem('eq_reports', JSON.stringify(all));
     this._emitLocal();
   },
   async eqSave(it) {
+    if (this.mode === 'firestore') throw new Error('سجل المعدات متاح في وضع السيرفر أو المحلي');
     const all = JSON.parse(localStorage.getItem('eq_equipment') || '[]');
     const clean = { contractor: String(it.contractor || '').trim(), name: String(it.name || '').trim(), type: String(it.type || '').trim(), code: String(it.code || '').trim(), work: num(it.work), wait: num(it.wait) };
     if (!clean.contractor || !clean.name) throw new Error('اكتب اسم المقاول واسم المعدة');
@@ -286,12 +350,22 @@ const api = {
   },
   async eqDel(id) { localStorage.setItem('eq_equipment', JSON.stringify(JSON.parse(localStorage.getItem('eq_equipment') || '[]').filter(e => e.id !== id))); this._emitLocal(); },
   async setPrice(type, obj) {
+    if (this.mode === 'firestore') {
+      const { doc, setDoc } = this.fs;
+      await setDoc(doc(this.db, 'prices', type), obj, { merge: true });
+      return;
+    }
     const p = JSON.parse(localStorage.getItem('eq_prices') || '{}');
     p[type] = obj;
     localStorage.setItem('eq_prices', JSON.stringify(p));
     this._emitLocal();
   },
   async delPrice(type) {
+    if (this.mode === 'firestore') {
+      const { doc, deleteDoc } = this.fs;
+      await deleteDoc(doc(this.db, 'prices', type));
+      return;
+    }
     const p = JSON.parse(localStorage.getItem('eq_prices') || '{}');
     delete p[type];
     localStorage.setItem('eq_prices', JSON.stringify(p));
@@ -301,8 +375,16 @@ const api = {
   async ping() {
     const t0 = performance.now();
     try {
-      localStorage.setItem('eq_ping', String(Date.now()));
-      if (!localStorage.getItem('eq_ping')) throw new Error('التخزين المحلي مش راد');
+      if (this.mode === 'firestore') {
+        const { doc, setDoc, getDoc, serverTimestamp } = this.fs;
+        const ref = doc(this.db, 'meta', 'health');
+        await setDoc(ref, { pingAt: serverTimestamp(), by: this.uid }, { merge: true });
+        const snap = await getDoc(ref);
+        if (!snap.exists()) throw new Error('مفيش رد من قاعدة البيانات');
+      } else {
+        localStorage.setItem('eq_ping', String(Date.now()));
+        if (!localStorage.getItem('eq_ping')) throw new Error('التخزين المحلي مش راد');
+      }
       return { ok: true, ms: Math.round(performance.now() - t0) };
     } catch (e) {
       logErr('اتصال', e && (e.message || e.code) || e);
@@ -312,9 +394,19 @@ const api = {
 };
 
 api.listAdmins = async function () {
+  if (this.mode === 'firestore') {
+    const { getDocs, collection } = this.fs;
+    const snap = await getDocs(collection(this.db, 'admins'));
+    return snap.docs.map(d => ({ username: d.id, ...d.data() }));
+  }
   return JSON.parse(localStorage.getItem('eq_admins') || '[]');
 };
 api.saveAdmin = async function (username, obj) {
+  if (this.mode === 'firestore') {
+    const { doc, setDoc } = this.fs;
+    await setDoc(doc(this.db, 'admins', username), obj, { merge: true });
+    return;
+  }
   const all = JSON.parse(localStorage.getItem('eq_admins') || '[]').filter(a => a.username !== username);
   all.push({ username, ...obj });
   localStorage.setItem('eq_admins', JSON.stringify(all));
@@ -2820,6 +2912,9 @@ async function renderHealth(runTest) {
   const label = { stable: 'مستقر', warn: 'فيه تنبيه', down: 'مشكلة في الاتصال', unknown: 'لسه مفيش قياس' }[h.state];
   const color = { stable: '#12805c', warn: '#b8860b', down: '#b3261e', unknown: '#5b6b7c' }[h.state];
   const bytes = bytesOfReports();
+  const quota = 1024 * 1024 * 1024;
+  const pct = Math.min(100, (bytes / quota) * 100);
+  const projId = (typeof firebaseConfig !== 'undefined' && firebaseConfig.projectId) || '<PROJECT_ID>';
   const isLocal = api.mode === 'local';
   const shownLabel = isLocal ? 'معاينة محلية' : label;
   const shownColor = isLocal ? '#5b6b7c' : color;
@@ -2846,7 +2941,7 @@ async function renderHealth(runTest) {
     <div class="card">
       <h2><span class="n">١</span> الاتصال وقاعدة البيانات</h2>
       <div class="grid">
-        <div class="field"><label>الوضع</label><div><b>${api.mode === 'server' ? 'سيرفر الشركة (SQLite)' : 'معاينة محلية (مفيش قاعدة بيانات)'}</b></div></div>
+        <div class="field"><label>الوضع</label><div><b>${api.mode === 'firestore' ? 'Firebase متصل' : (api.mode === 'server' ? 'سيرفر الشركة (SQLite)' : 'معاينة محلية (مفيش قاعدة بيانات)')}</b></div></div>
         <div class="field"><label>حالة الشبكة</label><div><b>${navigator.onLine ? 'الجهاز متصل بالإنترنت' : 'الجهاز مش متصل'}</b></div></div>
         <div class="field"><label>عدد التقارير</label><div><b>${fmt((S.reports || []).length)}</b></div></div>
         <div class="field"><label>آخر تقرير</label><div><b>${(S.reports || []).length ? '#' + fmtSeq(S.reports[0].seq) + ' · ' + fmtDate(S.reports[0].date || '') : '—'}</b></div></div>
@@ -2856,12 +2951,14 @@ async function renderHealth(runTest) {
 
     <div class="card">
       <h2><span class="n">٢</span> المساحة</h2>
-      <p class="hint" style="margin:8px 0 0">حجم التقارير الحالية: <b>${kb(bytes)}</b>.</p>
+      <div class="usage"><span style="width:${Math.max(pct, 0.5).toFixed(1)}%"></span></div>
+      <p class="hint" style="margin:8px 0 0">حجم التقارير الحالية: <b>${kb(bytes)}</b> من أصل ١ جيجا في الخطة المجانية (${pct.toFixed(1)}%).</p>
       <div class="grid" style="margin-top:6px">
         <div class="field"><label>ذاكرة المتصفح على الجهاز</label><div><b>${mem ? mem.used + ' من ' + mem.limit + ' ميجا' : 'المتصفح مش بيوفر الرقم'}</b></div></div>
         <div class="field"><label>ذاكرة الجهاز</label><div><b>${(navigator.deviceMemory ? navigator.deviceMemory + ' جيجا' : '—')}</b></div></div>
       </div>
-      <p class="hint">الرقم ده تقدير لحجم بيانات التقارير نفسها. المساحة الفعلية على السيرفر بتتشوف من صفحة السيرفر.</p>
+      <p class="hint">الرقم ده تقدير لحجم بيانات التقارير نفسها. المساحة الكاملة والقراءات والكتابات اليومية بتتشوف من لوحة Firebase → Usage.</p>
+      <a class="btn ghost small" href="https://console.firebase.google.com/project/${projId}/usage" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">فتح لوحة الاستخدام</a>
     </div>
 
     <div class="card">
