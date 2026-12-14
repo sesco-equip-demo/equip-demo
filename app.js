@@ -31,9 +31,27 @@ function modal(html, cls) {
 }
 function closeModal() { modalEl.hidden = true; modalEl.innerHTML = ''; }
 /* رسالة منع واضحة (تكرار لسه متحلش وغيره) — مش توست قصير */
-function blockedModal(title, msg) {
+function blockedModal(title, msg, dups) {
   let m = String(msg || '');
   if (m.startsWith(title + ':')) m = m.slice(title.length + 1).trim();
+  /* لو السيرفر رجّع تفاصيل التكرار: اعرض كل تقرير واسم صاحبه في سطور واضحة */
+  const groups = (Array.isArray(dups) ? dups : []).filter(g => g && Array.isArray(g.reports) && g.reports.length);
+  if (groups.length) {
+    const shLabel = (s) => (s === 'night' ? 'ليلي' : 'نهاري');
+    const rowsHtml = groups.slice(0, 4).map(g => `
+      <div class="dupgrp">
+        <div class="duphdr"><b>${esc(String(g.eq || 'معدة').trim())}</b>${g.code ? ` <span class="dupcode">كود ${esc(g.code)}</span>` : ''}
+          <div class="dupsub">${esc(g.contractor || 'بدون اسم')} · ${esc(fmtDate(g.date))} · وردية ${shLabel(g.shift)}</div></div>
+        ${g.reports.map(r => `<div class="duprow"><span class="dupseq">#${esc(fmtSeq(r.seq))}</span><span class="dupname">${esc(r.owner || 'بدون اسم')}</span></div>`).join('')}
+      </div>`).join('');
+    const more = groups.length > 4 ? `<p class="hint" style="margin:8px 0 0">وكمان ${groups.length - 4} حالة تكرار تانية.</p>` : '';
+    modal(`<h3>${esc(title)}</h3>
+      <p class="hint" style="margin:0 0 10px">فيه تكرار لسه متحلش — دي التقارير المتكررة واسم صاحب كل تقرير:</p>
+      ${rowsHtml}${more}
+      <p class="hint" style="margin:12px 0 0;line-height:1.9">لازم واحد من أصحاب التقارير يحذف تقريره المكرر الأول — أول ما يتحذف، التقفيل يفتح للكل.</p>
+      <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
+    return;
+  }
   modal(`<h3>${esc(title)}</h3><p class="hint" style="white-space:pre-wrap;line-height:2;font-size:13px">${esc(m)}</p>
     <div class="acts"><button class="btn small ghost" onclick="__closeModal()">رجوع</button></div>`);
 }
@@ -859,7 +877,7 @@ function renderDupInList() {
       const hrs = Math.max(...g.map(z => z.works.reduce((s, w) => s + w, 0)));
       return `<div class="card"><h2>${esc(g[0].eq)} · ${fmtDate(g[0].r.date)} · ${shiftLabel(g[0].r)} · ${esc(g[0].r.place || '')}</h2>
         <p class="hint">${esc(g[0].cname || '')} · ${fmt(hrs)} ساعة</p>
-        ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status, z.r)}</div><div class="m">${esc(z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد التقرير</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div></div>`).join('')}
+        ${g.map(z => `<div class="rep" data-rep="${z.r.id}"><div class="seq">#${fmtSeq(z.r.seq)}</div><div class="body"><div class="t">تقرير ${fmtSeq(z.r.seq)} ${statusBadge(z.r.status, z.r)}</div><div class="m">${esc(z.r.ownerName || z.r.employee?.name || z.r.createdBy || '')} · ${fmt(z.works.reduce((s, w) => s + w, 0))} ساعة</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn small gold" data-dupkeep="${z.r.id}" data-grp="${g.map(x => x.r.id).join(',')}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>اعتماد التقرير</button><button class="btn small danger" data-dupdel="${z.r.id}" ${z.r.status === 'dup_returned' ? 'disabled' : ''}>حذف التقرير</button></div></div>`).join('')}
         <div style="display:flex;gap:6px;margin-top:6px">
           <button class="btn small" data-dupret="${g.map(z => z.r.id).join(',')}" ${returned ? 'disabled' : ''} style="flex:1">${returned ? 'اترجعت للموظف ✓ مستني اختياره' : 'ارتجاع للموظف'}</button>
           <button class="btn small gold" data-dupops="${g.map(z => z.r.id).join(',')}" style="flex:1">ارتجاع لإدارة التشغيل</button>
@@ -3306,7 +3324,7 @@ function renderDayClose() {
       try { const r = await api.call('POST', '/api/close-day', { date: d }); await api.refresh(); closeModal(); S.dcPlace = ''; toast(`اتقفل يوم ${fmtDate(d)}: ${r.count} تقرير`); renderDayClose(); }
       catch (e) {
         await api.refresh().catch(() => {});
-        blockedModal('مش هينفع تقفّل اليوم', e.message || 'حصل خطأ');
+        blockedModal('مش هينفع تقفّل اليوم', e.message || 'حصل خطأ', e.data && e.data.duplicates);
       }
     };
   });
@@ -3379,7 +3397,7 @@ function renderMine() {
       catch (e) {
         try { if (window.__sndAlert) window.__sndAlert(); } catch (e2) {}
         await api.refresh().catch(() => {});
-        blockedModal('مش هينفع تقفّل الوردية', e.message || 'حصل خطأ');
+        blockedModal('مش هينفع تقفّل الوردية', e.message || 'حصل خطأ', e.data && e.data.duplicates);
       }
     };
   });

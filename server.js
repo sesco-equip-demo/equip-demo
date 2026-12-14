@@ -269,12 +269,15 @@ function dupGroupsAll() {
     .filter(r => r.status !== 'canceled' && r.status !== 'rejected')
     .map(r => ({ id: r.id, seq: r.seq, status: r.status, body: JSON.parse(r.body) }))
     .filter(r => r.body && !r.body.dismissed);
+  /* اسم صاحب التقرير من حساب المستخدم (مش الإيميل) — بيتعرض جنب رقم كل تقرير في رسالة منع التقفيل */
+  const unames = new Map(db.prepare('SELECT username, name FROM users').all().map(u => [String(u.username || ''), String(u.name || '').trim()]));
+  const ownerOf = (b) => unames.get(String((b && b.createdBy) || '')) || String((b && b.employee && b.employee.name) || '').trim() || String((b && b.createdBy) || '');
   const buckets = new Map();
   for (const r of live) {
     for (const c of (r.body.contractors || [])) for (const x of (c.rows || [])) {
       const k = [r.body.date, r.body.shift === 'night' ? 'night' : 'day', normName((c && c.name) || ''), isNDrow(x) ? 'nd' : 'reg'].join('|');
       if (!buckets.has(k)) buckets.set(k, []);
-      buckets.get(k).push({ id: r.id, seq: r.seq, status: r.status, date: r.body.date, shift: r.body.shift === 'night' ? 'night' : 'day', contractor: String((c && c.name) || '').trim(), eq: eqRowName(x), code: nzCode(x.code), nameKey: eqKey(eqRowName(x)), eqId: (x && x.eqId) || '' });
+      buckets.get(k).push({ id: r.id, seq: r.seq, status: r.status, date: r.body.date, shift: r.body.shift === 'night' ? 'night' : 'day', contractor: String((c && c.name) || '').trim(), eq: eqRowName(x), code: nzCode(x.code), nameKey: eqKey(eqRowName(x)), eqId: (x && x.eqId) || '', owner: ownerOf(r.body) });
     }
   }
   const out = [];
@@ -297,7 +300,7 @@ function dupGroupsAll() {
       for (const m of members) if (!byRep.has(m.id)) byRep.set(m.id, m);
       const reps = [...byRep.values()];
       if (reps.length < 2) continue;
-      out.push({ date: reps[0].date, shift: reps[0].shift, contractor: reps[0].contractor, eq: reps[0].eq, code: reps[0].code, seqs: reps.map(r => r.seq).sort((p, q) => p - q), ids: reps.map(r => r.id) });
+      out.push({ date: reps[0].date, shift: reps[0].shift, contractor: reps[0].contractor, eq: reps[0].eq, code: reps[0].code, seqs: reps.map(r => r.seq).sort((p, q) => p - q), ids: reps.map(r => r.id), reports: reps.map(r => ({ id: r.id, seq: r.seq, owner: r.owner })).sort((p, q) => p.seq - q.seq) });
     }
   }
   return out;
@@ -307,13 +310,15 @@ function dupBlock(ids) {
   return dupGroupsAll().filter(g => g.ids.some(id => want.has(id)));
 }
 function dupMsg(groups, what) {
+  const line = (r) => `• تقرير ${fmtSeqS(r.seq)} — ${r.owner || 'بدون اسم'}`;
   const parts = groups.slice(0, 3).map(g => {
     const sh = g.shift === 'night' ? 'ليلي' : 'نهاري';
     const eq = (g.eq || 'معدة').trim();
-    return `معدة «${eq}»${g.code ? ' (كود ' + g.code + ')' : ''} عند المقاول «${g.contractor || 'بدون اسم'}» يوم ${dmY(g.date)} وردية ${sh} — مسجلة في ${g.seqs.length} تقارير: ${g.seqs.map(fmtSeqS).join(' و ')}`;
+    const list = (g.reports && g.reports.length) ? g.reports : g.seqs.map(s => ({ seq: s, owner: '' }));
+    return `معدة «${eq}»${g.code ? ' (كود ' + g.code + ')' : ''} عند المقاول «${g.contractor || 'بدون اسم'}» يوم ${dmY(g.date)} وردية ${sh} — مسجلة في ${list.length} تقارير:\n` + list.map(line).join('\n');
   });
-  const more = groups.length > 3 ? ` وكمان ${groups.length - 3} حالة تكرار تانية` : '';
-  return `مش هينفع ${what}: فيه تكرار لسه متحلش. ${parts.join(' · ')}${more}. لازم واحد من أصحاب التقارير يحذف تقريره المكرر الأول — أول ما يتحذف، التقفيل يفتح للكل.`;
+  const more = groups.length > 3 ? `\nوكمان ${groups.length - 3} حالة تكرار تانية.` : '';
+  return `مش هينفع ${what}: فيه تكرار لسه متحلش.\n${parts.join('\n')}${more}\nلازم واحد من أصحاب التقارير يحذف تقريره المكرر الأول — أول ما يتحذف، التقفيل يفتح للكل.`;
 }
 /* مسافة الحروف (Damerau-Levenshtein) لغلطات الكتابة البسيطة زي فلوفو/فولفو */
 function levDist(a, b) {
@@ -604,6 +609,9 @@ async function api(req, res, url) {
     rows = rows.filter(x => x.status !== 'draft' || (role === 'employee' && x.createdBy === ses.username));
     if (role === 'employee') rows = rows.filter(x => x.createdBy === ses.username && ((!x.archived && !x.opsMonthClosed && !x.weekClosed) || x.status === 'dup_returned'));
     if (!canSeeMoney(role)) rows = rows.map(r => { const c = { ...r }; delete c.totals; c.contractors = (c.contractors || []).map(k => ({ ...k, rows: (k.rows || []).map(x => { const y = { ...x }; delete y.rate; return y; }) })); return c; });
+    /* اسم صاحب التقرير من حسابه — عشان يبان جنب رقم التقرير في تاب التقارير المكررة */
+    const unamesR = new Map(db.prepare('SELECT username, name FROM users').all().map(u => [String(u.username || ''), String(u.name || '').trim()]));
+    rows.forEach(x => { x.ownerName = unamesR.get(String(x.createdBy || '')) || ''; });
     const body = JSON.stringify(rows);
     if (repCache.size > 300) repCache.clear();
     repCache.set(ck, { fp, body });
