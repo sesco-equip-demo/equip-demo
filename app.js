@@ -612,6 +612,7 @@ function setPath(obj, path, val) {
   }
   o[parts[parts.length - 1]] = val;
 }
+const shiftRank = (r) => (r && r.shift === 'night' ? 1 : 0);
 const shiftLabel = (r) => {
   const base = r.shift === 'night' ? 'ليلي' : 'نهاري';
   if (r.shiftStart || r.shiftEnd) return `${base} (${r.shiftStart || '؟'} – ${r.shiftEnd || '؟'})`;
@@ -2076,9 +2077,9 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
   const stLbl = (s) => s === 'confirmed' ? 'معتمد' : s === 'canceled' ? 'ملغي' : s === 'rejected' ? 'راجع من التشغيل' : s === 'draft' ? 'مسودة' : 'بانتظار الاعتماد';
   const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
   const heads = money
-    ? ['رقم التقرير', 'التاريخ', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المستحق']
-    : ['رقم التقرير', 'التاريخ', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
-  const widths = money ? [14, 12, 20, 16, 10, 12, 12, 10, 11, 11, 11, 14] : [14, 12, 20, 16, 10, 12, 12, 10, 11];
+    ? ['رقم التقرير', 'التاريخ', 'الوردية', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المستحق']
+    : ['رقم التقرير', 'التاريخ', 'الوردية', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
+  const widths = money ? [14, 12, 10, 20, 16, 10, 12, 12, 10, 11, 11, 11, 14] : [14, 12, 10, 20, 16, 10, 12, 12, 10, 11];
   const normEq = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/[a-z]/g, (ch) => ch.toUpperCase()).replace(/([\u0600-\u06FF])(?=[0-9A-Za-z\u0660-\u0669])/g, '$1 ');
   const codeOr = (c) => { const s = String(c ?? '').trim(); return (!s || s === '0') ? '—' : s; };
   const nCols = heads.length;
@@ -2088,9 +2089,9 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
   const buildOne = (name, sub2, entries, ndMode) => {
     const dispName = ctDisp[name] || name;
     const heads2 = ndMode
-      ? (money ? ['رقم التقرير', 'التاريخ', 'المعدة', 'مكان العمل', 'الكود', 'سعر بدون سائق', 'المستحق'] : ['رقم التقرير', 'التاريخ', 'المعدة', 'مكان العمل', 'الكود'])
+      ? (money ? ['رقم التقرير', 'التاريخ', 'الوردية', 'المعدة', 'مكان العمل', 'الكود', 'سعر بدون سائق', 'المستحق'] : ['رقم التقرير', 'التاريخ', 'الوردية', 'المعدة', 'مكان العمل', 'الكود'])
       : heads;
-    const widths2 = ndMode ? (money ? [15, 12, 24, 18, 10, 15, 15] : [15, 12, 24, 18, 10]) : widths;
+    const widths2 = ndMode ? (money ? [15, 12, 10, 24, 18, 10, 15, 15] : [15, 12, 10, 24, 18, 10]) : widths;
     const nCols2 = heads2.length;
     const lastCol = _xCol(nCols2 - 1);
     const rows = []; const merges = [];
@@ -2117,8 +2118,15 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
     add(32, sumCells);
     add(10, []);
     add(32, heads2.map((h, i) => ({ c: i, s: XS.hd, v: h })));
-    let zebra = 0, anyUnconf = false;
+    let zebra = 0, anyUnconf = false, bandKey = null;
     for (const { r, x } of entries) {
+      const bk = String(r.date || '') + '|' + shiftRank(r);
+      if (bk !== bandKey) {
+        bandKey = bk;
+        const br = rows.length + 1;
+        add(26, [{ c: 0, s: XS.grp, v: (r.date ? fmtDate(r.date) : 'بدون تاريخ') + ' · ' + shiftName(r.shift) }].concat(Array.from({ length: nCols2 - 1 }, (_, i) => ({ c: i + 1, s: XS.grp, v: null }))));
+        merges.push(`A${br}:${lastCol}${br}`);
+      }
       if (r.status !== 'confirmed') anyUnconf = true;
       const cc = rowCalc(x, name);
       const z = (zebra++ % 2) ? 1 : 0;
@@ -2128,40 +2136,42 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
         cells = [
           { c: 0, s: tS, v: fmtSeq(r.seq) + (r.status !== 'confirmed' ? ' *' : '') },
           { c: 1, s: tS, v: xlDate(r.date) },
-          { c: 2, s: tS, v: normEq(eqName(x)) + '\u200f' },
-          { c: 3, s: tS, v: String(r.place || '—').trim() || '—' },
-          { c: 4, s: tS, v: codeOr(x.code) }
+          { c: 2, s: tS, v: shiftLabel(r) },
+          { c: 3, s: tS, v: normEq(eqName(x)) + '\u200f' },
+          { c: 4, s: tS, v: String(r.place || '—').trim() || '—' },
+          { c: 5, s: tS, v: codeOr(x.code) }
         ];
-        if (money) cells.push({ c: 5, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 6, s: mS, v: Math.round(cc.money || 0) });
+        if (money) cells.push({ c: 6, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 7, s: mS, v: Math.round(cc.money || 0) });
       } else {
         cells = [
           { c: 0, s: tS, v: fmtSeq(r.seq) + (r.status !== 'confirmed' ? ' *' : '') },
           { c: 1, s: tS, v: xlDate(r.date) },
-          { c: 2, s: tS, v: normEq(eqName(x)) + '\u200f' },
-          { c: 3, s: tS, v: String(r.place || '—').trim() || '—' },
-          { c: 4, s: tS, v: codeOr(x.code) },
-          { c: 5, s: nS, v: r2(cc.work) },
-          { c: 6, s: nS, v: r2(cc.wait) },
-          { c: 7, s: nS, v: r2(num(x.stop)) },
-          { c: 8, s: nS, v: r2(num(cc.discH)) }
+          { c: 2, s: tS, v: shiftLabel(r) },
+          { c: 3, s: tS, v: normEq(eqName(x)) + '\u200f' },
+          { c: 4, s: tS, v: String(r.place || '—').trim() || '—' },
+          { c: 5, s: tS, v: codeOr(x.code) },
+          { c: 6, s: nS, v: r2(cc.work) },
+          { c: 7, s: nS, v: r2(cc.wait) },
+          { c: 8, s: nS, v: r2(num(x.stop)) },
+          { c: 9, s: nS, v: r2(num(cc.discH)) }
         ];
-        if (money) cells.push({ c: 9, s: mS, v: Math.round(num(cc.rate.work)) }, { c: 10, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 11, s: mS, v: Math.round(cc.money || 0) });
+        if (money) cells.push({ c: 10, s: mS, v: Math.round(num(cc.rate.work)) }, { c: 11, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 12, s: mS, v: Math.round(cc.money || 0) });
       }
       add(34, cells);
     }
     const trn = rows.length + 1;
     let tCells;
     if (ndMode) {
-      tCells = [{ c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null }, { c: 4, s: XS.tLb, v: null }];
-      if (money) tCells.push({ c: 5, s: XS.tLb, v: null }, { c: 6, s: XS.tMn, v: tm });
-      merges.push(`A${trn}:E${trn}`);
+      tCells = [{ c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null }, { c: 4, s: XS.tLb, v: null }, { c: 5, s: XS.tLb, v: null }];
+      if (money) tCells.push({ c: 6, s: XS.tLb, v: null }, { c: 7, s: XS.tMn, v: tm });
+      merges.push(`A${trn}:F${trn}`);
     } else {
       tCells = [
-        { c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null }, { c: 4, s: XS.tLb, v: null },
-        { c: 5, s: XS.tN2, v: r2(tw) }, { c: 6, s: XS.tN2, v: r2(tq) }, { c: 7, s: XS.tN2, v: r2(ts2) }, { c: 8, s: XS.tN2, v: r2(td) }
+        { c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null }, { c: 4, s: XS.tLb, v: null }, { c: 5, s: XS.tLb, v: null },
+        { c: 6, s: XS.tN2, v: r2(tw) }, { c: 7, s: XS.tN2, v: r2(tq) }, { c: 8, s: XS.tN2, v: r2(ts2) }, { c: 9, s: XS.tN2, v: r2(td) }
       ];
-      merges.push(`A${trn}:E${trn}`);
-      if (money) tCells.push({ c: 11, s: XS.tMn, v: tm });
+      merges.push(`A${trn}:F${trn}`);
+      if (money) tCells.push({ c: 12, s: XS.tMn, v: tm });
     }
     add(32, tCells);
     if (anyUnconf) { const un = rows.length + 1; add(24, [{ c: 0, s: XS.tx, v: '* تقرير لسه غير معتمد' }].concat(Array.from({ length: nCols2 - 1 }, (_, i) => ({ c: i + 1, s: XS.tx, v: null })))); merges.push(`A${un}:${lastCol}${un}`); }
@@ -2170,7 +2180,7 @@ function buildContractorXlsx(reps, subtitle, logo, opts) {
   for (const name of names) {
     const list = byCt[name] || [];
     const entries = [];
-    list.slice().sort((x, y) => (x.r.date || '').localeCompare(y.r.date || '') || x.r.seq - y.r.seq)
+    list.slice().sort((x, y) => (x.r.date || '').localeCompare(y.r.date || '') || shiftRank(x.r) - shiftRank(y.r) || x.r.seq - y.r.seq)
       .forEach(({ r, c }) => (c.rows || []).forEach(x => entries.push({ r, x })));
     if (opts && opts.splitND) {
       const reg = entries.filter(e => !noDrvOf(e.x)), nd = entries.filter(e => noDrvOf(e.x));
@@ -2201,9 +2211,9 @@ async function exportContractorsXlsx(reps, subtitle, fname, opts) {
 
 /* ================= تاب «إكسل»: كل المقاولين من أول يوم + شيت لكل مقاول ================= */
 const XL_HEADS = (money) => money
-  ? ['رقم التقرير', 'التاريخ', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المستحق']
-  : ['رقم التقرير', 'التاريخ', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
-const XL_WIDTHS = (money) => money ? [14, 12, 20, 16, 10, 12, 12, 10, 11, 11, 11, 14] : [14, 12, 20, 16, 10, 12, 12, 10, 11];
+  ? ['رقم التقرير', 'التاريخ', 'الوردية', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المستحق']
+  : ['رقم التقرير', 'التاريخ', 'الوردية', 'المعدة', 'مكان العمل', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'توقفات', 'خصم ساعات'];
+const XL_WIDTHS = (money) => money ? [14, 12, 10, 20, 16, 10, 12, 12, 10, 11, 11, 11, 14] : [14, 12, 10, 20, 16, 10, 12, 12, 10, 11];
 const xlR2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const xlCode = (c) => { const s = String(c ?? '').trim(); return (!s || s === '0') ? '—' : s; };
 const xlEq = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/[a-z]/g, (ch) => ch.toUpperCase()).replace(/([\u0600-\u06FF])(?=[0-9A-Za-z\u0660-\u0669])/g, '$1 ');
@@ -2263,21 +2273,22 @@ function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
     const cells = [
       { c: 0, s: tS, v: fmtSeq(r.seq) + (r.status !== 'confirmed' ? ' *' : '') },
       { c: 1, s: tS, v: xlDate(r.date) },
-      { c: 2, s: tS, v: xlEq(eqName(x)) + (noDrvOf(x) ? ' · بدون سائق' : '') + '\u200f' },
-      { c: 3, s: tS, v: String(r.place || '—').trim() || '—' },
-      { c: 4, s: tS, v: xlCode(x.code) },
-      { c: 5, s: nS, v: xlR2(cc.work) },
-      { c: 6, s: nS, v: xlR2(cc.wait) },
-      { c: 7, s: nS, v: xlR2(num(x.stop)) },
-      { c: 8, s: nS, v: xlR2(num(cc.discH)) }
+      { c: 2, s: tS, v: shiftLabel(r) },
+      { c: 3, s: tS, v: xlEq(eqName(x)) + (noDrvOf(x) ? ' · بدون سائق' : '') + '\u200f' },
+      { c: 4, s: tS, v: String(r.place || '—').trim() || '—' },
+      { c: 5, s: tS, v: xlCode(x.code) },
+      { c: 6, s: nS, v: xlR2(cc.work) },
+      { c: 7, s: nS, v: xlR2(cc.wait) },
+      { c: 8, s: nS, v: xlR2(num(x.stop)) },
+      { c: 9, s: nS, v: xlR2(num(cc.discH)) }
     ];
-    if (money) cells.push({ c: 9, s: mS, v: Math.round(num(cc.rate.work)) }, { c: 10, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 11, s: mS, v: Math.round(cc.money || 0) });
+    if (money) cells.push({ c: 10, s: mS, v: Math.round(num(cc.rate.work)) }, { c: 11, s: mS, v: Math.round(cc.waitRate || 0) }, { c: 12, s: mS, v: Math.round(cc.money || 0) });
     return cells;
   };
   const totalCells = (label, t) => {
-    const cells = [{ c: 0, s: XS.tLb, v: label }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null }, { c: 4, s: XS.tLb, v: null },
-      { c: 5, s: XS.tN2, v: xlR2(t.work) }, { c: 6, s: XS.tN2, v: xlR2(t.wait) }, { c: 7, s: XS.tN2, v: 0 }, { c: 8, s: XS.tN2, v: 0 }];
-    if (money) cells.push({ c: 9, s: XS.tLb, v: null }, { c: 10, s: XS.tLb, v: null }, { c: 11, s: XS.tMn, v: t.money });
+    const cells = [{ c: 0, s: XS.tLb, v: label }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tLb, v: null }, { c: 3, s: XS.tLb, v: null }, { c: 4, s: XS.tLb, v: null }, { c: 5, s: XS.tLb, v: null },
+      { c: 6, s: XS.tN2, v: xlR2(t.work) }, { c: 7, s: XS.tN2, v: xlR2(t.wait) }, { c: 8, s: XS.tN2, v: 0 }, { c: 9, s: XS.tN2, v: 0 }];
+    if (money) cells.push({ c: 10, s: XS.tLb, v: null }, { c: 11, s: XS.tLb, v: null }, { c: 12, s: XS.tMn, v: t.money });
     return cells;
   };
   const flat = !!(opts && opts.flat);
@@ -2288,16 +2299,26 @@ function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
       add(26, [{ c: 0, s: XS.grp, v: 'يوم ' + (m === '—' ? 'بدون تاريخ' : fmtDate(m)) }].concat(blank(XS.grp, 1)));
       mergeRow(gr, 0);
     }
-    for (const e of list) add(34, dataCells(e, (zebra++ % 2) ? 1 : 0));
+    let bandSh = null;
+    for (const e of list.slice().sort((a, b) => shiftRank(a.r) - shiftRank(b.r) || (a.r.seq || 0) - (b.r.seq || 0))) {
+      const sk = shiftRank(e.r);
+      if (sk !== bandSh) {
+        bandSh = sk;
+        const sb = rows.length + 1;
+        add(24, [{ c: 0, s: XS.grp, v: shiftName(e.r.shift) }].concat(blank(XS.grp, 1)));
+        mergeRow(sb, 0);
+      }
+      add(34, dataCells(e, (zebra++ % 2) ? 1 : 0));
+    }
     if (!flat) {
       const sub = rows.length + 1;
       add(30, totalCells('إجمالي يوم ' + (m === '—' ? 'بدون تاريخ' : fmtDate(m)), xlTotals(list, ctName)));
-      merges.push(`A${sub}:E${sub}`);
+      merges.push(`A${sub}:F${sub}`);
     }
   }
   const trn = rows.length + 1;
   add(32, totalCells(totalLabel || 'الإجمالي', tt));
-  merges.push(`A${trn}:E${trn}`);
+  merges.push(`A${trn}:F${trn}`);
   if (entries.some(e => e.r.status !== 'confirmed')) {
     const un = rows.length + 1;
     add(24, [{ c: 0, s: XS.tx, v: '* تقرير لسه غير معتمد' }].concat(blank(XS.tx, 1)));
@@ -2314,8 +2335,8 @@ function xlSheetModel(ctName, entries, title, subtitle, totalLabel, opts) {
 /* شيت ملخص: صف لكل شهر + الإجمالي */
 function xlSummaryModel(title, lines) {
   const money = seesMoney();
-  const heads = money ? ['اليوم', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار', 'المستحق'] : ['اليوم', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار'];
-  const widths = money ? [22, 14, 14, 14, 16] : [22, 14, 14, 14];
+  const heads = money ? ['اليوم', 'الوردية', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار', 'المستحق'] : ['اليوم', 'الوردية', 'عدد التقارير', 'ساعات العمل', 'ساعات الانتظار'];
+  const widths = money ? [22, 12, 14, 14, 14, 16] : [22, 12, 14, 14, 14];
   const nCols = heads.length, lastCol = _xCol(nCols - 1);
   const rows = [], merges = [];
   const add = (h, cells) => { rows.push({ h, cells }); return rows.length; };
@@ -2331,23 +2352,25 @@ function xlSummaryModel(title, lines) {
     const z = (i % 2) ? 1 : 0;
     const tS = z ? XS.txZ : XS.tx, nS = z ? XS.n2Z : XS.n2, mS = z ? XS.mnZ : XS.mn;
     tw += l.work; tq += l.wait; tm += l.money; tn += l.count;
-    const cells = [{ c: 0, s: tS, v: l.label }, { c: 1, s: nS, v: l.count }, { c: 2, s: nS, v: xlR2(l.work) }, { c: 3, s: nS, v: xlR2(l.wait) }];
-    if (money) cells.push({ c: 4, s: mS, v: Math.round(l.money) });
+    const cells = [{ c: 0, s: tS, v: l.label }, { c: 1, s: tS, v: shiftName(l.shift) }, { c: 2, s: nS, v: l.count }, { c: 3, s: nS, v: xlR2(l.work) }, { c: 4, s: nS, v: xlR2(l.wait) }];
+    if (money) cells.push({ c: 5, s: mS, v: Math.round(l.money) });
     add(28, cells);
   });
   const trn = rows.length + 1;
-  const tCells = [{ c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tN2, v: tn }, { c: 2, s: XS.tN2, v: xlR2(tw) }, { c: 3, s: XS.tN2, v: xlR2(tq) }];
-  if (money) tCells.push({ c: 4, s: XS.tMn, v: Math.round(tm) });
+  const tCells = [{ c: 0, s: XS.tLb, v: 'الإجمالي' }, { c: 1, s: XS.tLb, v: null }, { c: 2, s: XS.tN2, v: tn }, { c: 3, s: XS.tN2, v: xlR2(tw) }, { c: 4, s: XS.tN2, v: xlR2(tq) }];
+  if (money) tCells.push({ c: 5, s: XS.tMn, v: Math.round(tm) });
   add(32, tCells);
   return { cols: widths, rows, merges };
 }
 
 function xlMonthLines(entries, ctName) {
   const byDay = new Map();
-  for (const e of entries) { const d = String(e.r.date || '') || '—'; if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(e); }
-  return [...byDay.keys()].sort().map(d => {
-    const list = byDay.get(d), t = xlTotals(list, ctName);
-    return { label: d === '—' ? 'بدون تاريخ' : fmtDate(d), count: new Set(list.map(e => e.r.seq)).size, work: t.work, wait: t.wait, money: t.money };
+  for (const e of entries) { const d = (String(e.r.date || '') || '—') + '|' + shiftRank(e.r); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(e); }
+  return [...byDay.keys()].sort().map(k => {
+    const list = byDay.get(k), t = xlTotals(list, ctName);
+    const d = k.slice(0, k.lastIndexOf('|'));
+    const sh = k.slice(k.lastIndexOf('|') + 1) === '1' ? 'night' : 'day';
+    return { label: d === '—' ? 'بدون تاريخ' : fmtDate(d), shift: sh, count: new Set(list.map(e => e.r.seq)).size, work: t.work, wait: t.wait, money: t.money };
   });
 }
 const xlDaySheetName = (d) => d === '—' ? 'بدون تاريخ' : String(d).split('-').reverse().join('-');
@@ -3179,10 +3202,10 @@ function statementSheet(st, label, meta) {
   </section>`;
 }
 function statementsCSV(list, month) {
-  const rows = [['الشهر', 'المقاول', 'التاريخ', 'رقم التقرير', 'المعدة', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المبلغ قبل الخصم', 'خصم نقدي', 'المستحق', 'معتمد']];
+  const rows = [['الشهر', 'المقاول', 'التاريخ', 'الوردية', 'رقم التقرير', 'المعدة', 'الكود', 'ساعات العمل', 'ساعات الانتظار', 'خصم ساعات', 'سعر الساعة', 'سعر الانتظار', 'المبلغ قبل الخصم', 'خصم نقدي', 'المستحق', 'معتمد']];
   for (const st of list) {
-    st.rows.forEach(r => rows.push([month, st.name, r.date, r.seq, r.type, r.code, r.work, r.wait, r.discH, r.rateW, r.rateWt, Math.round(r.gross), Math.round(r.discCash), Math.round(r.net), r.status === 'confirmed' ? 'نعم' : 'لا']));
-    rows.push([month, st.name + ' (إجمالي)', '', '', '', '', st.work, st.wait, st.discH, '', '', Math.round(st.gross), Math.round(st.discCash), Math.round(st.net), '']);
+    st.rows.forEach(r => rows.push([month, st.name, r.date, r.shift, r.seq, r.type, r.code, r.work, r.wait, r.discH, r.rateW, r.rateWt, Math.round(r.gross), Math.round(r.discCash), Math.round(r.net), r.status === 'confirmed' ? 'نعم' : 'لا']));
+    rows.push([month, st.name + ' (إجمالي)', '', '', '', '', '', st.work, st.wait, st.discH, '', '', Math.round(st.gross), Math.round(st.discCash), Math.round(st.net), '']);
   }
   return '\ufeff' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
 }
