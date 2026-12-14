@@ -1745,10 +1745,10 @@ function updateBadges() {
   const opsRole = role === 'ops' || admin;
   const vis = visibleReports();
   if (opsRole || moneyRole) {
-    setTabCount('list', vis.filter(r => r.status === 'submitted').length, { alert: true, title: 'تقارير جديدة بانتظار الاعتماد' });
+    setTabCount('list', vis.filter(r => r.status === 'submitted').length, { alert: true, hot: true, title: 'تقارير جديدة بانتظار الاعتماد' });
     const circ = canceledInReview();
-    setTabCount('canc', circ.length, { title: 'تقارير ملغية أو في دورة المراجعة' });
-    setTabCount('revw', circ.filter(r => revStageOf(r) === 'ops').length, { alert: true, title: 'تقارير مستنية مراجعة التشغيل' });
+    setTabCount('canc', circ.length, { alert: true, hot: true, title: 'تقارير ملغية أو في دورة المراجعة' });
+    setTabCount('revw', circ.filter(r => revStageOf(r) === 'ops').length, { alert: true, hot: true, title: 'تقارير مستنية مراجعة التشغيل' });
     setTabCount('ndalerts', ndAlertsOpen().length, { alert: true, hot: true, title: 'تنبيهات ازدواج مفتوحة' });
   }
   if (moneyRole) {
@@ -1764,6 +1764,32 @@ function updateBadges() {
     setTabCount('rejected', rejectedMine().length, { alert: true, hot: true, title: 'تقارير رجعت لك للتعديل' });
     setTabCount('mine', 0);
   }
+  orderTabs();
+}
+/* ترتيب شريط التابات: اللي عليه تنبيه (عدّاد > 0) يتقدّم أول الشريط بترتيب الأهمية،
+   وأول ما العدّاد يرجع صفر يرجع مكانه الطبيعي. الترتيب الطبيعي محفوظ في data-ord. */
+const TAB_SEV = { rejected: 100, ndalerts: 90, empdup: 80, accret: 70, canc: 60, revw: 50, list: 40, dayclose: 30, ndr: 20, pricing: 10 };
+function orderTabs() {
+  const wrap = document.querySelector('#tabs');
+  if (!wrap) return;
+  const tabs = [...wrap.querySelectorAll('.tab')];
+  if (!tabs.length) return;
+  tabs.forEach((t, i) => { if (t.dataset.ord == null) t.dataset.ord = String(i); });
+  const cnt = (t) => { const n = t.querySelector('.tab-n'); const v = n ? parseInt((n.textContent || '').replace(/[^0-9]/g, ''), 10) : 0; return Number.isFinite(v) ? v : 0; };
+  const hot = (t) => t.classList.contains('alert') && cnt(t) > 0;
+  const sev = (t) => TAB_SEV[t.dataset.tab] || 0;
+  const sorted = tabs.slice().sort((a, b) => {
+    const ha = hot(a), hb = hot(b);
+    if (ha !== hb) return ha ? -1 : 1;
+    if (ha && hb) { const d = sev(b) - sev(a); if (d) return d; const c = cnt(b) - cnt(a); if (c) return c; }
+    return (+a.dataset.ord) - (+b.dataset.ord);
+  });
+  let same = true;
+  for (let i = 0; i < tabs.length; i++) if (tabs[i] !== sorted[i]) { same = false; break; }
+  if (same) return;
+  const frag = document.createDocumentFragment();
+  sorted.forEach(t => frag.appendChild(t));
+  wrap.appendChild(frag);
 }
 /* تاب «مرتجع الحسابات»: التقارير اللي رجعت للموظف من الحسابات/التشغيل */
 function renderAccReturned() {
