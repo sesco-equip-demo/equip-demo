@@ -613,3 +613,10 @@ main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 @media (hover:none),(pointer:coarse){.duprow{min-height:44px}}
 /* ---------- تاب «تنبيهات الازدواج» ---------- */
 .ndal .ndwarn{margin:8px 0 10px;padding:10px 12px;border-radius:12px;background:#fff7e6;border:1px solid #f0d9a8;color:#8a5a00;font-size:13px;font-weight:800;line-height:1.9}
+
+/* ---------- الهيدر على الموبايل: اسم المستخدم الطويل ما يداخلش عنوان الشركة ---------- */
+.titles{min-width:0;overflow:hidden}
+.titles h1{overflow:hidden;text-overflow:ellipsis;max-width:100%}
+@media (max-width:600px){
+  .chip{max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
