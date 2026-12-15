@@ -1745,11 +1745,11 @@ function updateBadges() {
   const opsRole = role === 'ops' || admin;
   const vis = visibleReports();
   if (opsRole || moneyRole) {
-    setTabCount('list', vis.filter(r => r.status === 'submitted').length, { alert: true, hot: true, title: 'تقارير جديدة بانتظار الاعتماد' });
+    setTabCount('list', vis.filter(r => r.status === 'submitted').length, { alert: true, title: 'تقارير جديدة بانتظار الاعتماد' });
     const circ = canceledInReview();
     setTabCount('canc', circ.length, { alert: true, hot: true, title: 'تقارير ملغية أو في دورة المراجعة' });
-    setTabCount('revw', circ.filter(r => revStageOf(r) === 'ops').length, { alert: true, hot: true, title: 'تقارير مستنية مراجعة التشغيل' });
-    setTabCount('ndalerts', ndAlertsOpen().length, { alert: true, hot: true, title: 'تنبيهات ازدواج مفتوحة' });
+    setTabCount('revw', circ.filter(r => revStageOf(r) === 'ops').length, { alert: true, title: 'تقارير مستنية مراجعة التشغيل' });
+    setTabCount('ndalerts', ndAlertsOpen().length, { alert: true, title: 'تنبيهات ازدواج مفتوحة' });
   }
   if (moneyRole) {
     setTabCount('ndr', ndOpenRows(), { title: 'صفوف بدون سائق لسه مفتوحة' });
@@ -1768,7 +1768,8 @@ function updateBadges() {
 }
 /* ترتيب شريط التابات: اللي عليه تنبيه (عدّاد > 0) يتقدّم أول الشريط بترتيب الأهمية،
    وأول ما العدّاد يرجع صفر يرجع مكانه الطبيعي. الترتيب الطبيعي محفوظ في data-ord. */
-const TAB_SEV = { rejected: 100, ndalerts: 90, empdup: 80, accret: 70, canc: 60, revw: 50, list: 40, dayclose: 30, ndr: 20, pricing: 10 };
+/* التقديم والتلوين مقصور على تاب «الملغي» بس (canc للتشغيل، rejected للموظف) */
+const TAB_SEV = { rejected: 100, canc: 90 };
 function orderTabs() {
   const wrap = document.querySelector('#tabs');
   if (!wrap) return;
@@ -1776,7 +1777,7 @@ function orderTabs() {
   if (!tabs.length) return;
   tabs.forEach((t, i) => { if (t.dataset.ord == null) t.dataset.ord = String(i); });
   const cnt = (t) => { const n = t.querySelector('.tab-n'); const v = n ? parseInt((n.textContent || '').replace(/[^0-9]/g, ''), 10) : 0; return Number.isFinite(v) ? v : 0; };
-  const hot = (t) => t.classList.contains('alert') && cnt(t) > 0;
+  const hot = (t) => (t.dataset.tab === 'canc' || t.dataset.tab === 'rejected') && t.classList.contains('alert') && cnt(t) > 0;
   const sev = (t) => TAB_SEV[t.dataset.tab] || 0;
   const sorted = tabs.slice().sort((a, b) => {
     const ha = hot(a), hb = hot(b);
