@@ -615,4 +615,7 @@ main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .ndal .ndwarn{margin:8px 0 10px;padding:10px 12px;border-radius:12px;background:#fff7e6;border:1px solid #f0d9a8;color:#8a5a00;font-size:13px;font-weight:800;line-height:1.9}
 
 /* ---------- علامة «وردية لسه ما اتقفلتش» في «تقاريري» ---------- */
+.shiftwarn{border:2px solid #f0b429;background:#fffbeb;padding:10px 12px}
+.shiftlist{margin:7px 0 0;display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:700;color:#7a4f00}
+.shiftlist > div{padding-inline-start:10px;border-inline-start:3px solid #f0b429;line-height:1.6}
 .shiftopen{display:inline-block;padding:2px 9px;border-radius:999px;background:#fff7e6;border:1px solid #f0d9a8;color:#8a5a00;font-size:11.5px;font-weight:800;white-space:nowrap}
