@@ -1739,6 +1739,18 @@ function monthToCloseUnconfirmed() {
 function dayCloseOpen() {
   return visibleReports().filter(r => r.status === 'confirmed' && !r.dayClosed && !r.opsMonthClosed).length;
 }
+/* صياغة عدد التقارير بالعربي الصح: تقرير واحد / تقريرين / ٣ تقارير */
+function repCountAr(n) {
+  if (n === 1) return 'تقرير واحد';
+  if (n === 2) return 'تقريرين';
+  if (n >= 3 && n <= 10) return n + ' تقارير';
+  return n + ' تقرير';
+}
+/* الورديات اللي لسه ما اتقفلتش عند الموظف: مسودات ومرتجعة عشان التكرار، مجمّعة بالتاريخ والوردية */
+function openShiftsMine() {
+  const open = visibleReports().filter(r => r.status === 'draft' || r.status === 'dup_returned');
+  return shiftGroups(open);
+}
 function updateBadges() {
   const role = S.role, admin = role === 'admin';
   const moneyRole = role === 'accounting' || admin;
@@ -1762,7 +1774,7 @@ function updateBadges() {
   if (role === 'employee') {
     setTabCount('stock', vis.filter(r => r.status !== 'draft' && r.status !== 'rejected').length, { title: 'تقارير بعتها للتشغيل' });
     setTabCount('rejected', rejectedMine().length, { alert: true, hot: true, title: 'تقارير رجعت لك للتعديل' });
-    setTabCount('mine', 0);
+    setTabCount('mine', openShiftsMine().length, { title: 'عندك وردية لسه ما اتقفلتش' });
   }
   orderTabs();
 }
@@ -3466,10 +3478,14 @@ function renderMine() {
   view.innerHTML = `
     <div class="card"><h2 style="margin:0 0 6px">تقاريري <span class="pill" style="margin-inline-start:6px">${drafts.length}</span></h2>
       <p class="hint" style="margin:0">التقارير اللي في إيدك: مسودات لسه ما اتبعتتش، وتقارير راجعة محتاجة تعديل. تقدر تفتح أي تقرير وتعدّل فيه أو تحذفه. لما تخلص الوردية اضغط «تقفيل الوردية».</p></div>
+    ${groups.length ? `<div class="card shiftwarn">
+      <b>ورديات لسه مفتوحة: ${groups.length}</b>
+      <div class="shiftlist">${groups.map(g => `<div>${fmtDate(g.date)} · ${shiftName(g.shift)} — ${repCountAr(g.reps.length)}</div>`).join('')}</div>
+      <div class="hint" style="margin:6px 0 0">التقارير دي ما وصلتش للتشغيل لسه. افتح الوردية واضغط «تقفيل الوردية» عشان تتبعت.</div></div>` : ''}
     ${dupRet.length ? `<div class="card" style="border:2px solid #b8860b;padding:10px"><b>⏪ عندك ${dupRet.length} تقرير مرتجع عشان التكرار</b><div class="hint" style="margin:4px 0 0">موجودين تحت في القايمة وعليهم علامة «مرشحة للتكرار» و«متكرر» — افتح التقرير وعدّله أو احذفه.</div></div>` : ''}
     ${groups.length ? groups.map(g => `<div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${fmtDate(g.date)} · ${shiftName(g.shift)} <span class="pill">${g.reps.length}</span></b>
-      <button class="btn small" data-closeshift="${g.key}">تقفيل الوردية</button></div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="shiftopen">وردية لسه ما اتقفلتش</span><button class="btn small" data-closeshift="${g.key}">تقفيل الوردية</button></div></div>
       <div style="margin-top:8px">${g.reps.map(r => reportCard(r) + (r.status === 'draft' ? editBtn(r) : '')).join('')}</div></div>`).join('') : '<div class="card"><div class="empty">مفيش تقارير محفوظة. التقرير اللي تسلّمه هيظهر هنا لحد ما تقفل الوردية.</div></div>'}`;
   $$('[data-rep]').forEach(n => n.onclick = () => openReport(n.dataset.rep));
   $$('[data-startedit]').forEach(b => b.onclick = () => startEdit(b.dataset.startedit));
