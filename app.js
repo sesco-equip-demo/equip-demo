@@ -4811,7 +4811,7 @@ async function renderUsersPanel(sess) {
       <div class="field" style="margin-bottom:8px"><label>الإيميل (اسم الدخول)</label><input id="uaEmail" type="text" inputmode="email" autocapitalize="none" placeholder="name@example.com"></div>
       <div class="field" style="margin-bottom:8px"><label>الاسم</label><input id="uaName" placeholder="اسم الموظف"></div>
       <div class="field" style="margin-bottom:8px"><label>الدور</label><select id="uaRole"><option value="employee">موظف</option><option value="ops">تشغيل</option><option value="accounting">حسابات</option><option value="admin">مسؤول</option></select></div>
-      <div class="field" style="margin-bottom:10px"><label>كلمة السر (اختياري، ٨ حروف على الأقل)</label><input id="uaPass" type="text" autocomplete="off" placeholder="سيبها فاضية لو هتديله كود إعداد"></div>
+      <div class="field" style="margin-bottom:10px"><label>كلمة السر (اختياري، ٨ حروف على الأقل)</label><input id="uaPass" type="password" autocomplete="new-password" placeholder="سيبها فاضية لو هتديله كود إعداد"></div>
       <button class="btn gold" id="uaGo" style="width:100%">إضافة</button>
       <div id="uaOut"></div>
     </div>
@@ -4857,7 +4857,7 @@ async function renderUsersPanel(sess) {
       const act = b.dataset.act;
       try {
         if (act === 'pw') {
-          box.innerHTML = `<div class="field" style="margin-top:8px"><label>كلمة السر الجديدة (٨ حروف على الأقل)</label><input class="npw" type="text" autocomplete="off"></div><button class="btn small gold npwGo" style="margin-top:6px">حفظ</button>`;
+          box.innerHTML = `<div class="field" style="margin-top:8px"><label>كلمة السر الجديدة (٨ حروف على الأقل)</label><input class="npw" type="password" autocomplete="new-password"></div><button class="btn small gold npwGo" style="margin-top:6px">حفظ</button>`;
           box.querySelector('.npwGo').onclick = async () => { try { await api.userSet(u, { password: box.querySelector('.npw').value }); toast('اتغيرت كلمة السر'); again(); } catch (e) { toast(e.message || 'مشكلة'); } };
         } else if (act === 'code') {
           const r = await api.userSet(u, { resetCode: true }); await again();
