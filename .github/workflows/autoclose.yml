@@ -1,5 +1,8 @@
 # تقفيل ورديات الموظفين الأوتوماتيك الساعة ٨:٣٠ بتوقيت القاهرة (٠٦:٣٠ UTC)
 # بيضرب اللينك الحي كل يوم، وكمان ممكن تشغّله بإيدك من تاب Actions → Auto-close shifts → Run workflow.
+# ملاحظة: الخدمة على خطة Render المجانية بتنام بعد ~١٥ دقيقة من غير استخدام، وأول طلب بعد النوم
+# بيرجع ٥٠٢ من راوتر Render لحد ما النسخة تصحى. عشان كده بنصحّي الخدمة الأول، وبنعيد المحاولة
+# لو الرد مش فيه "ok":true (مش بس لو curl نفسه فشل).
 name: Auto-close shifts
 
 on:
@@ -10,12 +13,24 @@ on:
 jobs:
   autoclose:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
+      - name: Wake the service
+        run: |
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 https://sesco-equip-demo.onrender.com/api/health || true)
+            echo "health attempt $i -> HTTP $code"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 15
+          done
+
       - name: Trigger auto-close
         run: |
-          for i in 1 2 3; do
-            echo "attempt $i"
-            OUT=$(curl -sS --max-time 90 -X POST "https://sesco-equip-demo.onrender.com/api/autoclose" -H 'Content-Type: application/json' -d '{}') && { echo "$OUT"; break; }
-            sleep 30
+          ok=0
+          for i in 1 2 3 4 5 6; do
+            OUT=$(curl -sS --max-time 120 -X POST "https://sesco-equip-demo.onrender.com/api/autoclose" -H 'Content-Type: application/json' -d '{}' || true)
+            echo "attempt $i: $OUT"
+            if echo "$OUT" | grep -q '"ok":true'; then ok=1; break; fi
+            sleep 25
           done
-          echo "$OUT" | grep -q '"ok":true' || { echo "auto-close did not report ok"; exit 1; }
+          if [ "$ok" != "1" ]; then echo "auto-close did not report ok after 6 attempts"; exit 1; fi
