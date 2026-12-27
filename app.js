@@ -155,10 +155,16 @@ const api = {
     }
   },
   async _tryServer() {
-    try {
-      const r = await fetch('/api/health', { cache: 'no-store' });
-      if (!r.ok || !(await r.json()).ok) return false;
-    } catch (e) { return false; }
+    /* السيرفر المجاني بينام وبيرجع خطأ أول مرة — بنجرب كذا مرة قبل ما نقع على وضع المعاينة */
+    let up = false;
+    for (let i = 0; i < 3 && !up; i++) {
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        up = r.ok && (await r.json()).ok === true;
+      } catch (e) { up = false; }
+      if (!up && i < 2) await new Promise(res => setTimeout(res, 1500));
+    }
+    if (!up) return false;
     this.mode = 'server';
     const call = async (method, url, body) => {
       const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
@@ -652,14 +658,16 @@ function renderEntry() {
       <div class="card">
         <h2><span class="n">١</span> مين اللي داخل؟</h2>
         <div class="roles">
-          ${Object.entries(ROLES).map(([k, v]) => `
+          ${Object.entries(ROLES).filter(([k]) => k !== 'admin').map(([k, v]) => `
             <button class="role" data-role="${k}">
               <span class="ic">${ROLE_ICONS[k]}</span>
               <span class="tx"><b>${v.label}</b><span>${v.desc}</span></span>
             </button>`).join('')}
         </div>
         <p class="hint" style="margin-top:12px">نفس السيستم، والشاشات بتتغير حسب دورك.</p>
+        <p style="text-align:center;margin:16px 0 0"><a href="#" id="entryAdm" style="font-size:10pt;color:#8b94a7;text-decoration:none">دخول المسؤولين</a></p>
       </div>`;
+    $('#entryAdm').onclick = (e) => { e.preventDefault(); renderAdminLogin(); };
     return;
   }
   if (role === 'admin') { renderAdminLogin(); return; }
@@ -3279,17 +3287,21 @@ function applySrvSession(me) {
   S.draft = newDraft();
   paintAppTitle();
 }
-function renderServerLogin(needSetup, user) {
+function renderServerLogin(needSetup, user, admin) {
+  const adminView = !!admin;
   view.innerHTML = `
     ${brandBlock()}
     <div class="card logincard">
-      <h2><span class="n">د</span> تسجيل الدخول</h2>
-      <p class="hint" style="margin:-4px 0 12px">${needSetup ? 'أول دخول لحسابك: اكتب كود الإعداد اللي اتسلملك، واختار كلمة السر بتاعتك.' : 'ادخل بالإيميل وكلمة السر.'}</p>
+      <h2><span class="n">${adminView ? 'م' : 'د'}</span> ${adminView ? 'دخول المسؤولين' : 'تسجيل الدخول'}</h2>
+      <p class="hint" style="margin:-4px 0 12px">${adminView ? 'ادخل بإيميل حساب المسؤول وكلمة السر.' : (needSetup ? 'أول دخول لحسابك: اكتب كود الإعداد اللي اتسلملك، واختار كلمة السر بتاعتك.' : 'ادخل بالإيميل وكلمة السر.')}</p>
       <div class="field" style="margin-bottom:8px"><label>البريد الإلكتروني</label><input id="lgUser" type="text" inputmode="email" autocomplete="username" autocapitalize="none" value="${esc(user || '')}" placeholder="name@example.com"></div>
       ${needSetup ? `<div class="field" style="margin-bottom:8px"><label>كود الإعداد</label><input id="lgCode" autocapitalize="characters" placeholder="XXXXXXXXXX"></div>
         <div class="field" style="margin-bottom:8px"><label>اسمك</label><input id="lgName" placeholder="اسمك"></div>` : ''}
       <div class="field" style="margin-bottom:12px"><label>${needSetup ? 'كلمة السر الجديدة (٨ حروف على الأقل)' : 'كلمة السر'}</label><input id="lgPass" type="password" autocomplete="${needSetup ? 'new-password' : 'current-password'}"></div>
       <button class="btn gold" id="lgGo" style="width:100%">${needSetup ? 'تثبيت والدخول' : 'دخول'}</button>
+      ${adminView
+        ? '<p style="text-align:center;margin:14px 0 0"><a href="#" id="lgBack" style="font-size:10pt;color:#8b94a7;text-decoration:none">رجوع للدخول العادي</a></p>'
+        : '<p style="text-align:center;margin:14px 0 0"><a href="#" id="lgAdm" style="font-size:10pt;color:#8b94a7;text-decoration:none">دخول المسؤولين</a></p>'}
     </div>`;
   const go = async () => {
     const body = { username: $('#lgUser').value.trim(), password: $('#lgPass').value };
@@ -3303,6 +3315,8 @@ function renderServerLogin(needSetup, user) {
     }
   };
   $('#lgGo').onclick = go;
+  if ($('#lgAdm')) $('#lgAdm').onclick = (e) => { e.preventDefault(); renderAdminLogin(); };
+  if ($('#lgBack')) $('#lgBack').onclick = (e) => { e.preventDefault(); renderServerLogin(false); };
   view.querySelectorAll('input').forEach(i => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }));
 }
 
@@ -4724,33 +4738,49 @@ function bindBranding() {
 /* ================= admin ================= */
 const ADMIN_USERS = ['codex2', 'codex3', 'codex4', 'codex5'];
 
+const admShort = (u) => String(u || '').split('@')[0];
+
 async function adminRecords() {
   let list = [];
   try { list = await api.listAdmins(); } catch (e) { console.warn(e); }
-  return ADMIN_USERS.map(u => {
-    const r = list.find(a => a.username === u) || {};
-    return { username: u, name: r.name || '', hash: r.hash || '', salt: r.salt || '' };
-  });
+  /* السيرفر بيرجّع الاسم كامل (codex2@demo.local) — بنعرض اللي راجع منه فعلًا، مش أسماء مكتوبة في الكود */
+  const rows = [], seen = new Set();
+  for (const a of (Array.isArray(list) ? list : [])) {
+    const u = String((a && a.username) || '').trim();
+    if (!u || seen.has(u.toLowerCase())) continue;
+    seen.add(u.toLowerCase());
+    rows.push({ username: u, name: (a && a.name) || '', hash: (a && a.hash) || '', salt: (a && a.salt) || '' });
+  }
+  /* وضع المعاينة من غير سيرفر: لو مفيش قايمة، نعرض الأسماء الثابتة */
+  if (!rows.length && api.mode !== 'server') for (const u of ADMIN_USERS) rows.push({ username: u, name: '', hash: '', salt: '' });
+  return rows;
 }
 
 async function renderAdminLogin() {
+  /* على السيرفر قايمة الحسابات مش بتتقري قبل الدخول، فبنفتح شاشة دخول المسؤول مباشرة */
+  if (api.mode === 'server' && !adminSession()) { renderServerLogin(false, '', true); return; }
   const recs = await adminRecords();
   const claimed = recs.filter(r => r.hash).length;
   view.innerHTML = `
     <div class="card">
       <h2><span class="n">م</span> دخول المسؤولين</h2>
-      <p class="hint" style="margin:-4px 0 12px">أربع حسابات مسؤول بس: ${ADMIN_USERS.join(' · ')}. كل واحد بيدخل بحسابه ويحدد كلمة السر بتاعته أول مرة.</p>
+      <p class="hint" style="margin:-4px 0 12px">${recs.length
+        ? `حسابات المسؤول: ${esc(recs.map(r => admShort(r.username)).join(' · '))}. كل واحد بيدخل بحسابه ويحدد كلمة السر بتاعته أول مرة.`
+        : 'مفيش حسابات مسؤول متاحة دلوقتي.'}</p>
       <div class="roles">
         ${recs.map(r => `<button class="role" data-adm="${esc(r.username)}">
           <span class="ic">${r.hash ? '✓' : '+'}</span>
-          <span class="tx"><b>${esc(r.username)}</b><span>${r.hash ? esc(r.name || 'مقفول') : 'لسه مفتوح — حدد كلمة السر'}</span></span>
+          <span class="tx"><b>${esc(admShort(r.username))}</b><span>${r.hash ? esc(r.name || 'مقفول') : 'لسه مفتوح — حدد كلمة السر'}</span></span>
         </button>`).join('')}
       </div>
-      <p class="hint" style="margin-top:10px">${claimed} من ٤ مقفولين</p>
+      <p class="hint" style="margin-top:10px">${claimed} من ${recs.length} مقفولين</p>
       <button class="btn ghost" id="adBack" style="margin-top:8px">رجوع</button>
     </div>`;
   $('#adBack').onclick = () => { S.role = ''; localStorage.removeItem('eq_role'); render(); };
-  $$('[data-adm]').forEach(b => { b.onclick = () => renderAdminAuth(b.dataset.adm); });
+  $$('[data-adm]').forEach(b => { b.onclick = () => {
+    if (api.mode === 'server') { if (adminSession()) { S.tab = 'admin'; render(); } else renderServerLogin(false, b.dataset.adm, true); return; }
+    renderAdminAuth(b.dataset.adm);
+  }; });
 }
 
 async function renderAdminAuth(username) {
@@ -4999,9 +5029,14 @@ view.addEventListener('input', (e) => {
 });
 
 /* ================= boot ================= */
+/* شاشة تحميل محايدة: مفيش شاشة أدوار ولا دخول مسؤولين قبل ما نعرف إحنا على السيرفر ولا لأ */
+function renderBoot() {
+  view.innerHTML = `${brandBlock()}<div class="card"><div class="empty">جارٍ التحميل…</div></div>`;
+}
+
 (async function boot() {
   await loadBranding();
-  render();
+  renderBoot();
   await api.init();
   paintConn();
   render();
